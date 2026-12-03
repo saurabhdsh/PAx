@@ -23,6 +23,12 @@ Endpoints (OpenAPI docs at /docs):
   GET  /v1/cases[/{id}]                              case queue and detail       [um:decide|audit:read]
   POST /v1/cases/{id}/determination                  reviewer's decision         [um:decide]
   GET  /v1/reports/cms-prior-auth                    CMS-0057-F metrics          [audit:read]
+  GET  /fhir/metadata                                CapabilityStatement         none
+  GET  /.well-known/smart-configuration              SMART discovery             none
+  POST /oauth/token, GET /oauth/jwks                 built-in Backend Services   none (client assertion)
+
+Authentication: SMART on FHIR / OAuth 2.0 bearer JWTs (see pax.server.smart) and/or
+API keys (pax.server.auth). Both resolve to the same roles.
 """
 from __future__ import annotations
 
@@ -53,8 +59,10 @@ from .. import cases as C
 from ..pas import (PasError, claim_response_bundle, inquire_claim_identifier, operation_outcome, parse_pas_bundle,
                    process_submission, questionnaire_package)
 from ..x12 import X12Error, build_278_response, parse_278
-from .auth import (ADMIN, AUDIT_READ, PA_CHECK, PA_SUBMIT, POLICY_APPROVE, POLICY_AUTHOR, ROLES, UM_DECIDE, KeyStore,
-                   Principal)
+from .auth import (ADMIN, AUDIT_READ, PA_CHECK, PA_INQUIRE, PA_SUBMIT, POLICY_APPROVE, POLICY_AUTHOR, ROLES, UM_DECIDE,
+                   KeyStore, Principal)
+from .capability import capability_statement
+from .smart import AuthError, SmartRuntime, build_smart
 
 log = logging.getLogger("pax.server")
 access_log = logging.getLogger("pax.access")
@@ -135,13 +143,16 @@ class _Metrics:
         return "\n".join(lines) + "\n"
 
 
-def create_app(runtime: Runtime | None = None, keys: KeyStore | None = None, dev: bool | None = None) -> FastAPI:
+def create_app(runtime: Runtime | None = None, keys: KeyStore | None = None, dev: bool | None = None,
+               smart: SmartRuntime | None = None) -> FastAPI:
     rt = runtime or build_runtime(Settings.from_env())
     keys = keys if keys is not None else KeyStore.from_env()
+    smart = smart if smart is not None else build_smart()
     dev = dev if dev is not None else os.environ.get("PAX_DEV", "").lower() in {"1", "true", "yes"}
-    if not dev and len(keys) == 0:
-        raise RuntimeError("No API keys configured. Set PAX_API_KEYS_FILE (see `pax keys create`) "
-                           "or run with --dev for local development only.")
+    if not dev and len(keys) == 0 and smart.validator is None:
+        raise RuntimeError("No authentication configured. Set PAX_OAUTH_ISSUER + PAX_OAUTH_JWKS_URL (SMART/OAuth), "
+                           "PAX_SMART_BUILTIN=1, or PAX_API_KEYS_FILE (see `pax keys create`). "
+                           "Use --dev for local development only.")
     if dev:
         log.warning("PAx server running in DEV mode: authentication disabled. Never use in production.")
 
@@ -177,6 +188,12 @@ def create_app(runtime: Runtime | None = None, keys: KeyStore | None = None, dev
                   description="Embeddable PA inference engine. Decisions are deterministic, cited and never "
                               "auto-deny.")
     app.state.rt = rt
+    app.state.smart = smart
+    if smart.settings.cors_origins:
+        from fastapi.middleware.cors import CORSMiddleware
+        app.add_middleware(CORSMiddleware, allow_origins=smart.settings.cors_origins, allow_credentials=False,
+                           allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type",
+                                                                         "X-Request-ID"])
     metrics = _Metrics()
     policy_lock = threading.Lock()
 
@@ -208,23 +225,35 @@ def create_app(runtime: Runtime | None = None, keys: KeyStore | None = None, dev
         return response
 
     # -------------------------------------------------------------- auth
+    def _challenge(error: str, desc: str) -> dict:
+        return {"WWW-Authenticate": f'Bearer realm="pax", error="{error}", error_description="{desc}"'}
+
     def principal(request: Request) -> Principal:
-        if dev:
-            name = request.headers.get("x-pax-user", "dev")  # lets you exercise four-eyes locally
-            p = Principal(name, frozenset([ADMIN]))
+        auth = request.headers.get("authorization", "")
+        bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else None
+        is_jwt = bool(bearer) and bearer.count(".") == 2
+        p = None
+        if is_jwt and smart.validator is not None:
+            try:
+                p, scopes = smart.validator.validate(bearer)
+                request.state.scopes = scopes
+            except AuthError as e:
+                raise HTTPException(e.status, str(e), headers=_challenge(e.oauth_error, str(e)))
+        elif dev:
+            p = Principal(request.headers.get("x-pax-user", "dev"), frozenset([ADMIN]))  # exercise four-eyes locally
         else:
-            auth = request.headers.get("authorization", "")
-            key = auth[7:] if auth.lower().startswith("bearer ") else request.headers.get("x-api-key")
-            p = keys.authenticate(key)
+            p = keys.authenticate(bearer or request.headers.get("x-api-key"))
             if p is None:
-                raise HTTPException(401, "missing or invalid API key", headers={"WWW-Authenticate": "Bearer"})
+                raise HTTPException(401, "missing or invalid credentials",
+                                    headers=_challenge("invalid_token", "missing or invalid credentials"))
         request.state.principal = p.name
         return p
 
     def require(*roles: str):
         def dep(p: Principal = Depends(principal)) -> Principal:
             if not any(p.has(r) for r in roles):
-                raise HTTPException(403, f"requires role: {' or '.join(roles)}")
+                raise HTTPException(403, f"requires role: {' or '.join(roles)}",
+                                    headers=_challenge("insufficient_scope", "token lacks the required scope/role"))
             return p
         return dep
 
@@ -445,7 +474,7 @@ def create_app(runtime: Runtime | None = None, keys: KeyStore | None = None, dev
         return _fhir(claim_response_bundle(case))
 
     @app.post("/fhir/Claim/$inquire", tags=["pas"])
-    async def pas_inquire(request: Request, p: Principal = Depends(require(PA_SUBMIT))):
+    async def pas_inquire(request: Request, p: Principal = Depends(require(PA_SUBMIT, PA_INQUIRE))):
         bundle = await _json_body(request)
         cases = _needs(rt.cases, "case store")
         try:
@@ -502,6 +531,38 @@ def create_app(runtime: Runtime | None = None, keys: KeyStore | None = None, dev
     def cms_report(since: str | None = None, until: str | None = None, payer_id: str | None = None,
                    p: Principal = Depends(require(AUDIT_READ))):
         return _needs(rt.cases, "case store").cms_report(since, until, payer_id)
+
+    # -------------------------------------------------------------- SMART / FHIR discovery
+    @app.get("/fhir/metadata", tags=["smart"])
+    def metadata():
+        return _fhir(capability_statement(smart.settings.base_url, smart.token_url, smart.settings.authorize_url,
+                                          smart.validator is not None))
+
+    @app.get("/.well-known/smart-configuration", tags=["smart"])
+    @app.get("/fhir/.well-known/smart-configuration", tags=["smart"], include_in_schema=False)
+    def smart_configuration():
+        if smart.validator is None:
+            raise HTTPException(404, "SMART on FHIR is not configured on this server")
+        return smart.smart_configuration()
+
+    if smart.server is not None:
+        @app.get("/oauth/jwks", tags=["smart"])
+        def oauth_jwks():
+            return smart.server.jwks()
+
+        @app.post("/oauth/token", tags=["smart"])
+        async def oauth_token(request: Request):
+            from urllib.parse import parse_qs
+            if "application/x-www-form-urlencoded" not in request.headers.get("content-type", ""):
+                return JSONResponse({"error": "invalid_request",
+                                     "error_description": "use application/x-www-form-urlencoded"}, 400)
+            form = {k: v[0] for k, v in parse_qs((await request.body()).decode()).items()}
+            try:
+                body = smart.server.token(form)
+            except AuthError as e:
+                return JSONResponse({"error": e.oauth_error, "error_description": str(e)}, e.status,
+                                    headers={"Cache-Control": "no-store"})
+            return JSONResponse(body, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
     return app
 

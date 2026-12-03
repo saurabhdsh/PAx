@@ -13,3 +13,4 @@ pilot-results/
 *.db-shm
 *.db-wal
 keys.json
+*.pem

@@ -81,12 +81,33 @@ def main(argv: list[str] | None = None) -> int:
     ksub = k.add_subparsers(dest="keys_cmd", required=True)
     kc = ksub.add_parser("create", help="generate a key; prints the secret once and a hashed entry for the key file")
     kc.add_argument("--name", required=True, help="identity recorded in audit and policy history")
-    kc.add_argument("--roles", required=True, help="comma-separated: pa:check, pa:submit, um:decide, "
+    kc.add_argument("--roles", required=True, help="comma-separated: pa:check, pa:submit, pa:inquire, um:decide, "
                     "policy:author, policy:approve, audit:read, admin")
     kc.add_argument("--file", help="append the hashed entry to this key file (created if missing)")
 
+    sm = sub.add_parser("smart", help="SMART on FHIR helpers: keys, client registration, test tokens")
+    smsub = sm.add_subparsers(dest="smart_cmd", required=True)
+    kg = smsub.add_parser("keygen", help="generate a signing key (PAx built-in issuer, or a client's key)")
+    kg.add_argument("--out", required=True, help="private key PEM (written with 0600)")
+    kg.add_argument("--type", choices=["ec256", "ec384", "rsa"], default="ec384")
+    kg.add_argument("--jwks-out", help="also write the public JWKS (give this to the authorization server)")
+    rg = smsub.add_parser("register", help="register a Backend Services client with the built-in token endpoint")
+    rg.add_argument("--clients", required=True, help="clients JSON file ($PAX_SMART_CLIENTS)")
+    rg.add_argument("--client-id", required=True)
+    g = rg.add_mutually_exclusive_group(required=True)
+    g.add_argument("--jwks-file", help="client's public JWKS")
+    g.add_argument("--jwks-uri", help="URL where the client publishes its JWKS")
+    rg.add_argument("--scopes", required=True, help='space-separated, e.g. "system/Claim.c system/Claim.r"')
+    tk = smsub.add_parser("token", help="get an access token as a Backend Services client (for testing)")
+    tk.add_argument("--token-url", required=True)
+    tk.add_argument("--client-id", required=True)
+    tk.add_argument("--key", required=True, help="client private key PEM")
+    tk.add_argument("--scope", default="")
+
     a = p.parse_args(argv)
 
+    if a.cmd == "smart":
+        return _smart(a)
     if a.cmd == "keys":
         return _keys(a)
     if a.cmd == "serve":
@@ -200,3 +221,56 @@ def _serve(a) -> int:
     uvicorn.run("pax.server.app:app_from_env", factory=True, host=a.host, port=a.port, workers=a.workers,
                 access_log=False, log_level="info")
     return 0
+
+
+def _smart(a) -> int:
+    import json
+    from pathlib import Path
+    try:
+        from .server import smart as S
+    except ImportError:
+        print('pax smart needs the server extras:  pip install -e ".[server]"', file=sys.stderr)
+        return 2
+    if a.smart_cmd == "keygen":
+        key = S.generate_private_key(a.type)
+        out = Path(a.out)
+        out.write_bytes(S.private_pem(key))
+        os.chmod(out, 0o600)
+        jwks = {"keys": [S.public_jwk(key)]}
+        if a.jwks_out:
+            Path(a.jwks_out).write_text(json.dumps(jwks, indent=2) + "\n")
+        print(f"Wrote {out} (private, keep secret)" + (f" and {a.jwks_out} (public)" if a.jwks_out else ""),
+              file=sys.stderr)
+        print(json.dumps(jwks, indent=2))
+        return 0
+    if a.smart_cmd == "register":
+        path = Path(a.clients)
+        data = json.loads(path.read_text()) if path.exists() else {"clients": []}
+        data["clients"] = [c for c in data["clients"] if c["client_id"] != a.client_id]
+        entry = {"client_id": a.client_id, "scopes": a.scopes.split()}
+        if a.jwks_file:
+            entry["jwks"] = json.loads(Path(a.jwks_file).read_text())
+        else:
+            entry["jwks_uri"] = a.jwks_uri
+        data["clients"].append(entry)
+        path.write_text(json.dumps(data, indent=2) + "\n")
+        print(f"Registered {a.client_id} with scopes: {a.scopes}", file=sys.stderr)
+        return 0
+    # token
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    key = S.load_private_key(a.key)
+    form = {"grant_type": "client_credentials", "client_assertion_type": S.ASSERTION_TYPE,
+            "client_assertion": S.client_assertion(a.client_id, key, a.token_url)}
+    if a.scope:
+        form["scope"] = a.scope
+    req = urllib.request.Request(a.token_url, data=urllib.parse.urlencode(form).encode(), method="POST",
+                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            print(resp.read().decode())
+        return 0
+    except urllib.error.HTTPError as e:
+        print(f"pax smart token: HTTP {e.code}: {e.read().decode()}", file=sys.stderr)
+        return 1

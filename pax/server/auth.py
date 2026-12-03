@@ -30,9 +30,10 @@ POLICY_AUTHOR = "policy:author"    # submit draft policy packs
 POLICY_APPROVE = "policy:approve"  # approve / reject / retire (clinical policy committee)
 AUDIT_READ = "audit:read"          # read decisions and verify the audit chain, CMS reports
 PA_SUBMIT = "pa:submit"            # submit PA requests (PAS $submit/$inquire, X12 278) - creates cases
+PA_INQUIRE = "pa:inquire"          # read PA status only (PAS $inquire)
 UM_DECIDE = "um:decide"            # UM platform: read cases, record reviewer determinations
 ADMIN = "admin"                    # everything
-ROLES = (PA_CHECK, PA_SUBMIT, UM_DECIDE, POLICY_AUTHOR, POLICY_APPROVE, AUDIT_READ, ADMIN)
+ROLES = (PA_CHECK, PA_SUBMIT, PA_INQUIRE, UM_DECIDE, POLICY_AUTHOR, POLICY_APPROVE, AUDIT_READ, ADMIN)
 
 
 @dataclass(frozen=True)

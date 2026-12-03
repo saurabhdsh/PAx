@@ -22,7 +22,7 @@ python3 -m pax check --patient 12345 --procedure 70553 --payer ACME --date 2026-
 python3 -m pax check --patient 12345 --procedure 70553 --payer ACME --date 2026-12-03 --perspective payer --format json
 python3 -m pax requires --procedure 70553 --payer ACME
 python3 -m pax pilot --cases examples/pilot/historical-cases.csv --review-minutes 20
-python3 -m unittest discover -s tests        # 70 tests (server tests need .[test])
+python3 -m unittest discover -s tests        # 84 tests (server tests need .[test])
 ```
 
 ## Shadow pilot: prove it on historical cases first
@@ -104,6 +104,44 @@ Configuration is environment variables (`PAX_POLICIES`, `PAX_DATA`, `PAX_FHIR_UR
 `PAX_API_KEYS_FILE`, `PAX_REQUIRE_POLICY_TESTS`, `PAX_CDS_PAYER_ID`, `PAX_AUTO_CERTIFY`,
 `PAX_UM_WEBHOOK_URL`, `PAX_UM_WEBHOOK_SECRET`); see `pax/config.py`.
 The same flags work on the CLI: `pax --claims … --eligibility … --db … check …`.
+
+## Authentication: SMART on FHIR / OAuth 2.0
+
+PAx is an OAuth 2.0 **resource server**: it validates SMART access tokens (JWT) from the
+payer's authorization server (signature via JWKS with key rotation, `iss`, `aud`, expiry,
+algorithm allow-list). The same mechanism gives staff single sign-on.
+
+```bash
+PAX_PUBLIC_BASE_URL=https://pax.payer.example \
+PAX_OAUTH_ISSUER=https://login.payer.example/ PAX_OAUTH_JWKS_URL=https://login.payer.example/keys \
+PAX_OAUTH_AUDIENCE=api://pax PAX_OAUTH_ROLES_CLAIM=roles   pax serve --host 0.0.0.0
+```
+
+| Token carries | PAx role |
+|---|---|
+| `system/Claim.c` (v1 `Claim.write`) | `pa:submit` — PAS `$submit`, X12 278 |
+| `system/Claim.r`, `ClaimResponse.r` | `pa:inquire` — PAS `$inquire` |
+| `system/Questionnaire.r` | `pa:check` — DTR, CRD, checks |
+| a role name as scope, or in the roles claim (`um:decide`, `policy:approve`, …) | that role |
+
+`patient/` scopes grant nothing: these are system-to-system payer APIs. API keys still work
+alongside tokens (e.g. for the UM platform) and resolve to the same roles.
+
+**Built-in token endpoint for pilots** (SMART Backend Services: `client_credentials` +
+`private_key_jwt`, RS384/ES384 assertions, jti replay protection, 5-minute tokens):
+
+```bash
+pax smart keygen   --out pax-issuer.pem --type ec256                       # PAx signing key
+pax smart keygen   --out ehr.pem --jwks-out ehr.jwks                        # the EHR's key pair
+pax smart register --clients clients.json --client-id riverside-ehr \
+                   --jwks-file ehr.jwks --scopes "system/Claim.c system/Claim.r system/Questionnaire.r"
+PAX_SMART_BUILTIN=1 PAX_SMART_SIGNING_KEY=pax-issuer.pem PAX_SMART_CLIENTS=clients.json pax serve
+pax smart token --token-url http://127.0.0.1:8080/oauth/token --client-id riverside-ehr --key ehr.pem
+```
+
+Discovery: `GET /.well-known/smart-configuration` (also under `/fhir/`) and
+`GET /fhir/metadata` (CapabilityStatement with the SMART security service and oauth-uris).
+`PAX_CORS_ORIGINS` enables CORS for browser-based SMART apps.
 
 ## CMS-0057-F prior authorization API
 
@@ -234,6 +272,8 @@ pax/
   x12.py           X12 278 request/response bridge
   cases.py         case store: deadlines, determinations, outbox, CMS report
   um.py            signed UM webhooks with ordered retry
+  server/smart.py  SMART/OAuth: token validation, scope->role mapping, built-in Backend Services
+  server/capability.py  FHIR CapabilityStatement
 examples/
   policies/        ACME ADX-204 MRI Brain (illustrative sample), ACME IMG-110 CT Head
   pilot/           sample historical cases for the shadow pilot
