@@ -1,0 +1,116 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "67890",
+        "birthDate": "1979-09-02",
+        "gender": "male"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Condition",
+        "id": "c2",
+        "subject": {
+          "reference": "Patient/67890"
+        },
+        "clinicalStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+              "code": "active"
+            }
+          ]
+        },
+        "code": {
+          "coding": [
+            {
+              "system": "http://hl7.org/fhir/sid/icd-10-cm",
+              "code": "G43.109",
+              "display": "Migraine with aura"
+            }
+          ]
+        },
+        "onsetDateTime": "2026-03-11"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "MedicationStatement",
+        "id": "m2",
+        "status": "completed",
+        "subject": {
+          "reference": "Patient/67890"
+        },
+        "medicationCodeableConcept": {
+          "coding": [
+            {
+              "system": "http://www.nlm.nih.gov/research/umls/rxnorm",
+              "code": "151226",
+              "display": "topiramate 25 MG Oral Tablet"
+            }
+          ]
+        },
+        "effectivePeriod": {
+          "start": "2026-09-01",
+          "end": "2026-11-01"
+        }
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "o2",
+        "status": "final",
+        "subject": {
+          "reference": "Patient/67890"
+        },
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "98979-8",
+              "display": "eGFR (CKD-EPI 2021)"
+            }
+          ]
+        },
+        "valueQuantity": {
+          "value": 95,
+          "unit": "mL/min/1.73m2"
+        },
+        "effectiveDateTime": "2026-11-18"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "DocumentReference",
+        "id": "n2",
+        "status": "current",
+        "subject": {
+          "reference": "Patient/67890"
+        },
+        "type": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "11506-3",
+              "display": "Progress note"
+            }
+          ]
+        },
+        "date": "2026-11-25T09:00:00Z",
+        "content": [
+          {
+            "attachment": {
+              "contentType": "text/plain",
+              "data": "SGVhZGFjaGUgd2l0aCB2aXN1YWwgYXVyYSwgaW5jcmVhc2luZyBmcmVxdWVuY3kuIE5ldXJvbG9naWNhbCBleGFtOiBjcmFuaWFsIG5lcnZlcyBJSS1YSUkgaW50YWN0LCBzdHJlbmd0aCA1LzUsIHJlZmxleGVzIHN5bW1ldHJpYy4gUGxhbjogTVJJIGJyYWluIHcvd28gY29udHJhc3Qu"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

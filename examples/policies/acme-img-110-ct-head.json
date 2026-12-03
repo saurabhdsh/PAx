@@ -1,0 +1,12 @@
+{
+  "policy_id": "IMG-110",
+  "version": "2.0",
+  "title": "CT Head without contrast",
+  "payer_id": "ACME",
+  "applies_to": {
+    "service_codes": [
+      "70450"
+    ]
+  },
+  "pa_required": false
+}

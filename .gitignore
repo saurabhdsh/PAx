@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+_to_delete/
+pax-*.json
+pax-*.txt
+.DS_Store

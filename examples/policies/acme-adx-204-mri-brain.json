@@ -1,0 +1,128 @@
+{
+  "policy_id": "ADX-204",
+  "version": "6.2",
+  "title": "Advanced Imaging: MRI Brain",
+  "payer_id": "ACME",
+  "effective": "2026-07-01",
+  "source": {
+    "document": "ACME Medical Policy ADX-204 Advanced Imaging of the Brain (ILLUSTRATIVE SAMPLE)",
+    "compiled_by": "pax.compile draft, approved by clinical policy team",
+    "approved_on": "2026-06-20"
+  },
+  "applies_to": {
+    "service_codes": [
+      "70551",
+      "70552",
+      "70553"
+    ]
+  },
+  "pa_required": true,
+  "auto_approve_eligible": true,
+  "criteria": {
+    "id": "adx204",
+    "description": "MRI brain medical necessity",
+    "citation": "ADX-204",
+    "all_of": [
+      {
+        "id": "diagnosis",
+        "description": "Qualifying neurological diagnosis",
+        "citation": "ADX-204 §3.1",
+        "check": {
+          "type": "condition",
+          "codes": [
+            "G43",
+            "R51",
+            "G40",
+            "G35",
+            "R42",
+            "H53.4",
+            "C71"
+          ]
+        },
+        "hint": "active ICD-10 diagnosis such as migraine, headache, seizure or MS"
+      },
+      {
+        "id": "neuro-exam",
+        "description": "Neurological examination",
+        "citation": "ADX-204 §3.2",
+        "check": {
+          "type": "document",
+          "keywords": [
+            "neurological exam",
+            "neurologic exam",
+            "neuro exam",
+            "cranial nerves"
+          ],
+          "within_days": 30
+        },
+        "hint": "clinical note within 30 days documenting the exam"
+      },
+      {
+        "id": "indication",
+        "description": "Red-flag finding or failed conservative therapy",
+        "citation": "ADX-204 §3.3",
+        "any_of": [
+          {
+            "id": "red-flag",
+            "description": "Red-flag neurological finding",
+            "citation": "ADX-204 §3.3(a)",
+            "check": {
+              "type": "document",
+              "keywords": [
+                "focal deficit",
+                "papilledema",
+                "thunderclap",
+                "worst headache"
+              ],
+              "within_days": 60
+            }
+          },
+          {
+            "id": "conservative",
+            "description": "Trial of headache therapy",
+            "citation": "ADX-204 §3.3(b)",
+            "check": {
+              "type": "medication_trial",
+              "names": [
+                "sumatriptan",
+                "rizatriptan",
+                "topiramate",
+                "propranolol",
+                "amitriptyline"
+              ],
+              "min_days": 28
+            },
+            "hint": "at least 4 weeks of abortive or preventive therapy"
+          }
+        ]
+      },
+      {
+        "id": "no-duplicate",
+        "description": "No duplicate brain MRI in 6 months",
+        "citation": "ADX-204 §3.4",
+        "check": {
+          "type": "no_procedure",
+          "codes": [
+            "70551",
+            "70552",
+            "70553"
+          ],
+          "within_days": 180
+        }
+      },
+      {
+        "id": "renal",
+        "description": "Renal function adequate for gadolinium",
+        "citation": "ADX-204 §3.5",
+        "check": {
+          "type": "observation",
+          "code": "98979-8",
+          "comparator": ">=",
+          "value": 30,
+          "within_days": 90
+        },
+        "hint": "eGFR ≥ 30 within 90 days"
+      }
+    ]
+  }
+}

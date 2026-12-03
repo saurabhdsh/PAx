@@ -1,0 +1,94 @@
+# PAx — Prior Authorization Intelligence Runtime
+
+**One engine. A simpler path to care.**
+
+PAx is not another PA application with AI on a frontend and backend. It is the
+**inference layer itself**, packaged so payer and provider applications or
+agents call it **inside their own runtime**: connect your data and policy
+sources, call PAx from code, a CLI, a workflow or an agent, and use the PA
+intelligence where you need it. There is no PAx UI, and no new application layer.
+
+```
+ Understand policy  →  Assemble evidence  →  Infer next action  →  Explain every decision
+   (policy packs)      (your FHIR data)       (provider | payer)     (cited decision trace)
+```
+
+## Quick start
+
+```bash
+cd PAx
+python3 -m pax          # interactive mode: pick patient, procedure and view from menus
+python3 -m pax check --patient 12345 --procedure 70553 --payer ACME --date 2026-12-03
+python3 -m pax check --patient 12345 --procedure 70553 --payer ACME --date 2026-12-03 --perspective payer --format json
+python3 -m pax requires --procedure 70553 --payer ACME
+python3 -m unittest discover -s tests        # 14 tests
+```
+
+The core runtime has **no dependencies** (Python ≥ 3.10, standard library only).
+`pip install -e .` adds the `pax` and `pax-mcp` commands.
+
+## Ways to call the engine
+
+| Surface | Use it from | Entry point |
+|---|---|---|
+| Python SDK (in-process) | payer adjudication, UM platforms, EHR integrations, batch jobs | `from pax import Engine, PARequest` |
+| CLI | scripts, pipelines, ops | `pax check …` |
+| MCP tools | payer and provider AI agents (Claude, Copilot Studio, custom agents) | `pax-mcp` → `pax_requires_pa`, `pax_check`, `pax_explain_policy` |
+| CDS Hooks / Da Vinci CRD adapter | EHR order-sign workflow, inside the payer's existing CRD service | `pax.adapters.cds_hooks.handle_hook` |
+
+```python
+from pax import Engine, PARequest, Perspective, to_text
+
+engine = Engine.from_paths(policies="examples/policies", data="examples/fhir")
+d = engine.check(PARequest("12345", "70553", "ACME", Perspective.PROVIDER, service_date="2026-12-03"))
+d.requirement          # Requirement.REQUIRED
+d.next_action.code     # ActionCode.GATHER_DOCUMENTATION
+d.missing              # ['Neurological examination']
+print(to_text(d))      # cited decision trace
+```
+
+Bring your own data: `FhirServerSource(base_url, token)`, `FhirBundleSource(path)`,
+`InMemorySource()` for bundles an agent or CDS prefetch already holds, or any
+object with `resources(patient_id, resource_type)`.
+
+Bring your own model: `LLMExtractor(complete=your_fn)` lets the host's model find
+evidence in notes. The engine discards any excerpt that does not appear verbatim
+in the note, and the model never makes the decision.
+
+## Design guarantees
+
+- **Deterministic decisions.** Criteria are evaluated by rules from a versioned,
+  human-approved policy pack. AI drafts packs offline (`pax.compile`) and locates
+  evidence in notes; it never decides.
+- **Tri-state logic.** MET / NOT_MET / UNKNOWN. Missing evidence is UNKNOWN, never a denial.
+- **No auto-denial.** The payer side can return APPROVE_ELIGIBLE, PEND_FOR_INFORMATION
+  or ROUTE_TO_CLINICAL_REVIEW. Adverse outcomes always go to a licensed clinician.
+- **Explainable.** Every leaf cites a policy section and the exact FHIR resource or
+  note excerpt it relied on.
+- **Reproducible.** A SHA-256 fingerprint over request, policy version and digest,
+  evidence resource versions and engine version. The same inputs always give the same fingerprint.
+- **PHI stays home.** PAx runs in the host's process and stores nothing. Use `audit_sink` to send decisions to your own immutable log.
+
+## Layout
+
+```
+pax/
+  models.py        data contracts (PARequest, Decision, CriterionResult, NextAction…)
+  policy.py        policy pack grammar, validation, registry
+  sources.py       FHIR data sources (server, bundle, in-memory)
+  extractors.py    note evidence extractors (keyword, LLM with grounding guard)
+  evaluator.py     evidence assembly + tri-state criteria evaluation
+  inference.py     next action by perspective (provider | payer)
+  explain.py       text / JSON / markdown decision traces
+  engine.py        the runtime
+  compile.py       offline LLM-assisted policy pack drafting (human approval required)
+  cli.py           `pax` command
+  mcp_server.py    agent tools over MCP
+  adapters/cds_hooks.py   CDS Hooks / Da Vinci CRD cards + coverage-information
+examples/
+  policies/        ACME ADX-204 MRI Brain (illustrative sample), ACME IMG-110 CT Head
+  fhir/            patients 12345 (missing neuro exam), 67890 (complete), 24680 (contradicting evidence)
+tests/
+```
+
+> The example payer (ACME), policy ADX-204 and patients are illustrative samples, not real policy or PHI.

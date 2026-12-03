@@ -1,0 +1,113 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "24680",
+        "birthDate": "1950-01-20",
+        "gender": "female"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Condition",
+        "id": "c3",
+        "subject": {
+          "reference": "Patient/24680"
+        },
+        "clinicalStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+              "code": "active"
+            }
+          ]
+        },
+        "code": {
+          "coding": [
+            {
+              "system": "http://hl7.org/fhir/sid/icd-10-cm",
+              "code": "R51.9",
+              "display": "Headache, unspecified"
+            }
+          ]
+        },
+        "onsetDateTime": "2026-08-01"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Procedure",
+        "id": "p3",
+        "status": "completed",
+        "subject": {
+          "reference": "Patient/24680"
+        },
+        "code": {
+          "coding": [
+            {
+              "system": "http://www.ama-assn.org/go/cpt",
+              "code": "70553",
+              "display": "MRI brain without and with contrast"
+            }
+          ]
+        },
+        "performedDateTime": "2026-09-05"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "o3",
+        "status": "final",
+        "subject": {
+          "reference": "Patient/24680"
+        },
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "98979-8",
+              "display": "eGFR (CKD-EPI 2021)"
+            }
+          ]
+        },
+        "valueQuantity": {
+          "value": 24,
+          "unit": "mL/min/1.73m2"
+        },
+        "effectiveDateTime": "2026-11-01"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "DocumentReference",
+        "id": "n3",
+        "status": "current",
+        "subject": {
+          "reference": "Patient/24680"
+        },
+        "type": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "11506-3",
+              "display": "Progress note"
+            }
+          ]
+        },
+        "date": "2026-11-28T14:00:00Z",
+        "content": [
+          {
+            "attachment": {
+              "contentType": "text/plain",
+              "data": "UGVyc2lzdGVudCBoZWFkYWNoZS4gTmV1cm9sb2dpY2FsIGV4YW0gbm9uLWZvY2FsLiBQYXRpZW50IGRlc2NyaWJlcyB3b3JzdCBoZWFkYWNoZSBvZiBoZXIgbGlmZSBsYXN0IHdlZWsu"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
