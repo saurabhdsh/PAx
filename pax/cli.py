@@ -81,8 +81,8 @@ def main(argv: list[str] | None = None) -> int:
     ksub = k.add_subparsers(dest="keys_cmd", required=True)
     kc = ksub.add_parser("create", help="generate a key; prints the secret once and a hashed entry for the key file")
     kc.add_argument("--name", required=True, help="identity recorded in audit and policy history")
-    kc.add_argument("--roles", required=True, help="comma-separated: pa:check, policy:author, policy:approve, "
-                    "audit:read, admin")
+    kc.add_argument("--roles", required=True, help="comma-separated: pa:check, pa:submit, um:decide, "
+                    "policy:author, policy:approve, audit:read, admin")
     kc.add_argument("--file", help="append the hashed entry to this key file (created if missing)")
 
     a = p.parse_args(argv)

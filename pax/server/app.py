@@ -17,9 +17,16 @@ Endpoints (OpenAPI docs at /docs):
   GET  /v1/decisions, /v1/decisions/{id}             audit index / decision     [audit:read]
   GET  /v1/audit/verify                              verify the hash chain      [audit:read]
   GET  /cds-services, POST /cds-services/pax-order-sign   CDS Hooks / Da Vinci CRD  [pa:check]
+  POST /fhir/Questionnaire/$questionnaire-package    Da Vinci DTR, prefilled     [pa:check]
+  POST /fhir/Claim/$submit, /fhir/Claim/$inquire     Da Vinci PAS                [pa:submit]
+  POST /x12/278                                      X12 278 request -> response [pa:submit]
+  GET  /v1/cases[/{id}]                              case queue and detail       [um:decide|audit:read]
+  POST /v1/cases/{id}/determination                  reviewer's decision         [um:decide]
+  GET  /v1/reports/cms-prior-auth                    CMS-0057-F metrics          [audit:read]
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -31,7 +38,8 @@ from datetime import date
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from .. import __version__
@@ -41,7 +49,12 @@ from ..explain import to_text
 from ..models import PARequest, Perspective
 from ..policy_store import WorkflowError
 from ..sources import InMemorySource
-from .auth import ADMIN, AUDIT_READ, PA_CHECK, POLICY_APPROVE, POLICY_AUTHOR, ROLES, KeyStore, Principal
+from .. import cases as C
+from ..pas import (PasError, claim_response_bundle, inquire_claim_identifier, operation_outcome, parse_pas_bundle,
+                   process_submission, questionnaire_package)
+from ..x12 import X12Error, build_278_response, parse_278
+from .auth import (ADMIN, AUDIT_READ, PA_CHECK, PA_SUBMIT, POLICY_APPROVE, POLICY_AUTHOR, ROLES, UM_DECIDE, KeyStore,
+                   Principal)
 
 log = logging.getLogger("pax.server")
 access_log = logging.getLogger("pax.access")
@@ -83,6 +96,24 @@ class ReviewIn(BaseModel):
     note: str | None = Field(default=None, max_length=2000)
 
 
+class DeterminationIn(BaseModel):
+    outcome: Literal["approved", "partial", "denied", "pended", "cancelled"]
+    reviewer: str = Field(min_length=1, max_length=128, description="reviewer identity in the UM platform")
+    reviewer_type: Literal["physician", "medical_director", "nurse", "pharmacist", "clinician", "coordinator"]
+    reason_code: str | None = Field(default=None, max_length=32)
+    reason_text: str | None = Field(default=None, max_length=2000,
+                                    description="specific reason; required for denied / partial")
+    auth_number: str | None = Field(default=None, max_length=64)
+    note: str | None = Field(default=None, max_length=2000)
+
+
+FHIR_JSON = "application/fhir+json"
+
+
+def _fhir(body: dict, status: int = 200) -> Response:
+    return Response(json.dumps(body), status_code=status, media_type=FHIR_JSON)
+
+
 # ------------------------------------------------------------------ app
 class _Metrics:
     def __init__(self):
@@ -114,7 +145,35 @@ def create_app(runtime: Runtime | None = None, keys: KeyStore | None = None, dev
     if dev:
         log.warning("PAx server running in DEV mode: authentication disabled. Never use in production.")
 
-    app = FastAPI(title="PAx — Prior Authorization Intelligence Runtime", version=__version__,
+    wake = threading.Event()
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):
+        stop = threading.Event()
+        worker = None
+        s = rt.settings
+        if rt.cases is not None and s.um_webhook_url and s.um_webhook_secret:
+            from ..um import WebhookNotifier, deliver_pending
+            notifier = WebhookNotifier(s.um_webhook_url, s.um_webhook_secret)
+
+            def loop():
+                while not stop.is_set():
+                    try:
+                        deliver_pending(rt.cases, notifier.send)
+                    except Exception:
+                        log.exception("webhook delivery loop error")
+                    wake.wait(5.0)
+                    wake.clear()
+            worker = threading.Thread(target=loop, name="pax-um-webhooks", daemon=True)
+            worker.start()
+            log.info("UM webhook delivery enabled")
+        yield
+        stop.set()
+        wake.set()
+        if worker:
+            worker.join(timeout=5)
+
+    app = FastAPI(title="PAx — Prior Authorization Intelligence Runtime", version=__version__, lifespan=lifespan,
                   description="Embeddable PA inference engine. Decisions are deterministic, cited and never "
                               "auto-deny.")
     app.state.rt = rt
@@ -346,6 +405,103 @@ def create_app(runtime: Runtime | None = None, keys: KeyStore | None = None, dev
         if not payer:
             raise HTTPException(422, "payer_id query parameter (or PAX_CDS_PAYER_ID) is required")
         return handle_hook(rt.engine, hook, payer)
+
+    # -------------------------------------------------------------- DTR / PAS / X12
+    async def _json_body(request: Request) -> dict:
+        try:
+            body = json.loads(await request.body())
+        except ValueError:
+            raise HTTPException(400, "body is not valid JSON")
+        if not isinstance(body, dict):
+            raise HTTPException(400, "body must be a JSON object")
+        return body
+
+    @app.post("/fhir/Questionnaire/$questionnaire-package", tags=["dtr"])
+    async def dtr_package(request: Request, p: Principal = Depends(require(PA_CHECK))):
+        params = await _json_body(request)
+        try:
+            return _fhir(await run_in_threadpool(questionnaire_package, rt.engine, params))
+        except PasError as e:
+            return _fhir(operation_outcome(str(e)), 400)
+
+    def _submit(sub, p: Principal) -> dict:
+        cases = _needs(rt.cases, "case store")
+        case, _ = process_submission(rt.engine, cases, sub, auto_certify=rt.settings.auto_certify,
+                                     actor=f"pax:{p.name}")
+        wake.set()
+        return case
+
+    @app.post("/fhir/Claim/$submit", tags=["pas"])
+    async def pas_submit(request: Request, p: Principal = Depends(require(PA_SUBMIT))):
+        bundle = await _json_body(request)
+        try:
+            sub = parse_pas_bundle(bundle)
+        except PasError as e:
+            return _fhir(operation_outcome(str(e)), 400)
+        try:
+            case = await run_in_threadpool(_submit, sub, p)
+        except C.CaseError as e:
+            return _fhir(operation_outcome(str(e), "business-rule"), 409)
+        return _fhir(claim_response_bundle(case))
+
+    @app.post("/fhir/Claim/$inquire", tags=["pas"])
+    async def pas_inquire(request: Request, p: Principal = Depends(require(PA_SUBMIT))):
+        bundle = await _json_body(request)
+        cases = _needs(rt.cases, "case store")
+        try:
+            payer, ident = inquire_claim_identifier(bundle)
+        except PasError as e:
+            return _fhir(operation_outcome(str(e)), 400)
+        case = cases.find(payer or "", ident) if payer else None
+        if case is None:
+            return _fhir(operation_outcome("no prior authorization request matches that Claim identifier",
+                                           "not-found"), 404)
+        return _fhir(claim_response_bundle(case))
+
+    @app.post("/x12/278", tags=["x12"], response_class=PlainTextResponse)
+    async def x12_278(request: Request, p: Principal = Depends(require(PA_SUBMIT))):
+        text = (await request.body()).decode("utf-8", errors="replace")
+        try:
+            sub = parse_278(text)
+            case = await run_in_threadpool(_submit, sub, p)
+            return PlainTextResponse(build_278_response(case), media_type="application/edi-x12")
+        except (X12Error, C.CaseError) as e:
+            raise HTTPException(400, f"X12: {e}")
+
+    # -------------------------------------------------------------- cases (UM platform)
+    def _case_or_404(case_id: str) -> dict:
+        try:
+            return _needs(rt.cases, "case store").get(case_id)
+        except KeyError:
+            raise HTTPException(404, "case not found")
+
+    @app.get("/v1/cases", tags=["cases"])
+    def list_cases(status: str | None = None, overdue: bool = False, payer_id: str | None = None,
+                   limit: int = Query(100, ge=1, le=1000), p: Principal = Depends(require(UM_DECIDE, AUDIT_READ))):
+        return {"cases": _needs(rt.cases, "case store").list(status, overdue, payer_id, limit)}
+
+    @app.get("/v1/cases/{case_id}", tags=["cases"])
+    def get_case(case_id: str, p: Principal = Depends(require(UM_DECIDE, AUDIT_READ))):
+        case = _case_or_404(case_id)
+        out = C.CaseStore.public(case)
+        out["lines"] = (case.get("response_body") or {}).get("lines", [])
+        out["history"] = rt.cases.history(case_id)
+        return out
+
+    @app.post("/v1/cases/{case_id}/determination", tags=["cases"])
+    def determine(case_id: str, body: DeterminationIn, p: Principal = Depends(require(UM_DECIDE))):
+        _case_or_404(case_id)
+        try:
+            case = rt.cases.record_determination(case_id, actor=p.name, **body.model_dump())
+        except C.CaseError as e:
+            raise HTTPException(409 if "already" in str(e) else 422, str(e))
+        wake.set()
+        return C.CaseStore.public(case)
+
+    @app.get("/v1/reports/cms-prior-auth", tags=["reports"])
+    def cms_report(since: str | None = None, until: str | None = None, payer_id: str | None = None,
+                   p: Principal = Depends(require(AUDIT_READ))):
+        return _needs(rt.cases, "case store").cms_report(since, until, payer_id)
 
     return app
 

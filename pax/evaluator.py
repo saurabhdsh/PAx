@@ -11,7 +11,7 @@ from datetime import date, datetime
 from typing import Any
 
 from .extractors import KeywordExtractor, NoteExtractor, note_text
-from .models import CriterionResult, EvidenceRef, Status
+from .models import Attestation, CriterionResult, EvidenceRef, Status
 from .sources import DataSource
 
 
@@ -49,6 +49,7 @@ class EvalContext:
     extractors: list[NoteExtractor] = field(default_factory=lambda: [KeywordExtractor()])
     _cache: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     touched: set[str] = field(default_factory=set)  # resource ids used, for fingerprinting
+    attestations: dict[str, Attestation] = field(default_factory=dict)  # criterion id -> provider answer
 
     def fetch(self, resource_type: str) -> list[dict[str, Any]]:
         if resource_type not in self._cache:
@@ -193,6 +194,28 @@ def _check_age(ctx: EvalContext, chk: dict) -> tuple[Status, str, list[EvidenceR
     return (Status.MET if ok else Status.NOT_MET), f"Patient age {age}.", [ref]
 
 
+def _apply_attestation(ctx: EvalContext, att: Attestation, status: Status, reason: str,
+                       ev: list[EvidenceRef]) -> tuple[Status, str, list[EvidenceRef]]:
+    rtype, _, rid = att.reference.partition("/")
+    res = {"resourceType": rtype or "QuestionnaireResponse", "id": rid or "unknown",
+           "meta": {"versionId": att.version}}
+    summary = "Provider attestation: " + ("criterion met" if att.value else "criterion not met")
+    ref = ctx.ref(res, summary, ctx.as_of, excerpt=att.text or None, extractor="attestation")
+    if att.value:
+        return Status.MET, f"Met by provider attestation (data alone: {status.value}). {reason}", ev + [ref]
+    if status == Status.UNKNOWN:
+        return Status.NOT_MET, "Provider attested the criterion is not met.", ev + [ref]
+    return status, reason, ev + [ref]
+
+
+def attested_only(result: CriterionResult) -> list[CriterionResult]:
+    """Leaves that are MET solely because of a provider attestation."""
+    if not result.children:
+        return [result] if result.status == Status.MET and any(
+            e.extractor == "attestation" for e in result.evidence) else []
+    return [x for k in result.children for x in attested_only(k)]
+
+
 # ---------------------------------------------------------------- tree walk
 
 def evaluate(node: dict[str, Any], ctx: EvalContext) -> CriterionResult:
@@ -215,6 +238,9 @@ def evaluate(node: dict[str, Any], ctx: EvalContext) -> CriterionResult:
             status, reason, ev = _check_age(ctx, chk)
         else:  # validated at load time
             raise ValueError(t)
+        att = ctx.attestations.get(node["id"])
+        if att is not None and status != Status.MET:
+            status, reason, ev = _apply_attestation(ctx, att, status, reason, ev)
         hint = node.get("hint") if status != Status.MET else None
         return CriterionResult(**base, status=status, reason=reason, evidence=ev, requirement_hint=hint)
 

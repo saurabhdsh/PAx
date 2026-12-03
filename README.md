@@ -22,7 +22,7 @@ python3 -m pax check --patient 12345 --procedure 70553 --payer ACME --date 2026-
 python3 -m pax check --patient 12345 --procedure 70553 --payer ACME --date 2026-12-03 --perspective payer --format json
 python3 -m pax requires --procedure 70553 --payer ACME
 python3 -m pax pilot --cases examples/pilot/historical-cases.csv --review-minutes 20
-python3 -m unittest discover -s tests        # 48 tests (server tests need .[test])
+python3 -m unittest discover -s tests        # 70 tests (server tests need .[test])
 ```
 
 ## Shadow pilot: prove it on historical cases first
@@ -73,6 +73,8 @@ pax keys create --name ehr-gateway --roles pa:check        --file keys.json
 pax keys create --name amy-policy  --roles policy:author   --file keys.json
 pax keys create --name dr-lee      --roles policy:approve  --file keys.json
 pax keys create --name compliance  --roles audit:read      --file keys.json
+pax keys create --name ehr-pas     --roles pa:submit       --file keys.json
+pax keys create --name um-platform --roles um:decide       --file keys.json
 
 docker build -t pax .
 docker run -p 8080:8080 -v $PWD/keys.json:/run/secrets/keys.json:ro -v pax-data:/data \
@@ -89,12 +91,59 @@ docker run -p 8080:8080 -v $PWD/keys.json:/run/secrets/keys.json:ro -v pax-data:
 | `POST /v1/policies` | `policy:author` | Submit a draft policy pack |
 | `POST /v1/policies/{id}/versions/{v}/approve·reject·retire` | `policy:approve` | Governance; goes live without restart |
 | `GET /v1/decisions[/{id}]`, `/v1/audit/verify` | `audit:read` | Audit log and hash-chain verification |
+| `POST /fhir/Questionnaire/$questionnaire-package` | `pa:check` | Da Vinci DTR: Questionnaire + PAx-prefilled response |
+| `POST /fhir/Claim/$submit`, `/fhir/Claim/$inquire` | `pa:submit` | Da Vinci PAS submission and status |
+| `POST /x12/278` | `pa:submit` | X12 278 request in, 278 response out |
+| `GET /v1/cases[/{id}]` | `um:decide` / `audit:read` | Case queue (filter `status`, `overdue`) and detail |
+| `POST /v1/cases/{id}/determination` | `um:decide` | Reviewer's decision from the UM platform |
+| `GET /v1/reports/cms-prior-auth` | `audit:read` | CMS-0057-F metrics, standard vs expedited |
 | `GET /health`, `/ready`, `/metrics`, `/version` | none | Probes and Prometheus metrics (no PHI) |
 
 Configuration is environment variables (`PAX_POLICIES`, `PAX_DATA`, `PAX_FHIR_URL`, `PAX_FHIR_TOKEN`,
 `PAX_CLAIMS_CSV`, `PAX_CLAIMS_FHIR`, `PAX_ELIGIBILITY_CSV`, `PAX_ELIGIBILITY_FHIR`, `PAX_DB`,
-`PAX_API_KEYS_FILE`, `PAX_REQUIRE_POLICY_TESTS`, `PAX_CDS_PAYER_ID`); see `pax/config.py`.
+`PAX_API_KEYS_FILE`, `PAX_REQUIRE_POLICY_TESTS`, `PAX_CDS_PAYER_ID`, `PAX_AUTO_CERTIFY`,
+`PAX_UM_WEBHOOK_URL`, `PAX_UM_WEBHOOK_SECRET`); see `pax/config.py`.
 The same flags work on the CLI: `pax --claims … --eligibility … --db … check …`.
+
+## CMS-0057-F prior authorization API
+
+```
+ EHR ──CRD (CDS Hooks)──▶ is PA needed? what's missing?
+ EHR ──DTR $questionnaire-package──▶ Questionnaire from the policy pack, prefilled by PAx
+ EHR ──PAS Claim/$submit──▶ PAx evaluates ──▶ case (due 72 h expedited / 7 days standard)
+ clearinghouse ──X12 278──▶ same pipeline ──▶ 278 response (HCR per service)
+                                 │ signed webhook                      ▲ Claim/$inquire
+                                 ▼                                     │
+                     UM platform ──determination──▶ PAx case ──▶ ClaimResponse / 278
+```
+
+- **DTR** (`pax.dtr`): the Questionnaire is generated from the same approved policy pack
+  the engine decides against, so the form and the decision never drift. PAx prefills the
+  answers it has evidence for (marked `information-origin: auto`) and leaves the rest
+  for the provider. Provider answers come back as **attestations**: evidence labelled
+  as such. An item met only by attestation goes to a clinician unless the policy sets
+  `"auto_approve_on_attestation": true`.
+- **PAS** (`pax.pas`): `Claim/$submit` parses the bundle, maps the EHR patient to the payer
+  member (Coverage.subscriberId), evaluates each item and opens a case. A pend returns a
+  `CommunicationRequest` listing exactly what is missing. Resubmitting the same Claim
+  identifier re-evaluates the open case. Review actions use X12 306 codes. **PAx never
+  returns A3 (not certified)**: only a human determination can.
+- **Auto-certification is off by default.** `PAX_AUTO_CERTIFY=1` certifies submissions
+  whose criteria are all met by evidence under a policy marked `auto_approve_eligible`.
+  Otherwise they wait for clinician sign-off with PAx's evidence summary.
+- **X12 278** (`pax.x12`): a pragmatic bridge for pilots. In production put a certified
+  EDI translator (TA1/999, full loop validation) in front.
+- **Cases** (`pax.cases`): deadlines, an append-only case history, and reviewer
+  determinations. Denials must come from a physician or medical director (configurable) with a
+  specific reason of 20+ characters; approvals get an authorization number.
+- **UM platform** (`pax.um`): every case change goes to an outbox and is delivered to
+  `PAX_UM_WEBHOOK_URL`, signed with HMAC-SHA256 (`X-PAx-Signature` over
+  `"<timestamp>.<body>"`), retried in order. Receivers can use `pax.um.verify`.
+- **Reporting**: `GET /v1/reports/cms-prior-auth` gives approval/denial rates, decision
+  times and on-time percentages for standard and expedited requests.
+
+Samples: `examples/pas/` (initial submission and a resubmission with the missing note),
+`examples/x12/278-request-67890.x12`.
 
 ## Payer data
 
@@ -180,11 +229,18 @@ pax/
   policy_store.py  governed policy lifecycle with four-eyes and regression gate
   config.py        PAX_* settings -> configured engine (shared by CLI, server, MCP)
   server/          FastAPI service: auth (API keys + roles), endpoints, CDS Hooks
+  dtr.py           Da Vinci DTR: Questionnaire from pack, prefill, attestations
+  pas.py           Da Vinci PAS: parse, shared submission pipeline, ClaimResponse
+  x12.py           X12 278 request/response bridge
+  cases.py         case store: deadlines, determinations, outbox, CMS report
+  um.py            signed UM webhooks with ordered retry
 examples/
   policies/        ACME ADX-204 MRI Brain (illustrative sample), ACME IMG-110 CT Head
   pilot/           sample historical cases for the shadow pilot
   payer/           sample claims and eligibility extracts
   policy-drafts/   ADX-204 v6.3 draft with embedded regression cases
+  pas/             PAS submission bundles (initial + resubmission with the missing note)
+  x12/             sample X12 278 request
   fhir/            patients 12345 (missing neuro exam), 67890 (complete), 24680 (contradicting evidence)
 tests/
 ```

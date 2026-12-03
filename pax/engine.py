@@ -16,10 +16,10 @@ from pathlib import Path
 from typing import Iterable
 
 from . import __version__
-from .evaluator import EvalContext, evaluate, open_items
+from .evaluator import EvalContext, attested_only, evaluate, open_items
 from .extractors import KeywordExtractor, NoteExtractor
 from .inference import infer
-from .models import ActionCode, Decision, NextAction, PARequest, Perspective, Requirement, Status
+from .models import ActionCode, Attestation, Decision, NextAction, PARequest, Perspective, Requirement, Status
 from .policy import PolicyRegistry
 from .sources import DataSource, FhirBundleSource
 
@@ -47,7 +47,8 @@ class Engine:
             return Requirement.REQUIRED if pack.pa_required else Requirement.NOT_REQUIRED
         return Requirement.NOT_REQUIRED if self.policies.knows_payer(payer_id) else Requirement.UNKNOWN
 
-    def check(self, request: PARequest, sources: Iterable[DataSource] | None = None) -> Decision:
+    def check(self, request: PARequest, sources: Iterable[DataSource] | None = None,
+              attestations: Iterable[Attestation] | None = None) -> Decision:
         if isinstance(request.perspective, str):
             request.perspective = Perspective(request.perspective)
         as_of = date.fromisoformat(request.service_date) if request.service_date else date.today()
@@ -56,7 +57,7 @@ class Engine:
 
         criteria = None
         ctx = EvalContext(request.patient_id, as_of, list(sources) if sources is not None else self.sources,
-                          self.extractors)
+                          self.extractors, attestations={a.criterion_id: a for a in attestations or []})
         if pack and requirement == Requirement.REQUIRED:
             criteria = evaluate(pack.criteria, ctx)
             determination = criteria.status
@@ -64,6 +65,15 @@ class Engine:
             determination = Status.MET  # nothing to satisfy
 
         action = infer(request.perspective, requirement, criteria, pack)
+        if (criteria is not None and request.perspective == Perspective.PAYER
+                and action.code == ActionCode.APPROVE_ELIGIBLE
+                and not pack.raw.get("auto_approve_on_attestation", False)):
+            attested = attested_only(criteria)
+            if attested:
+                action = NextAction(ActionCode.ROUTE_TO_CLINICAL_REVIEW,
+                                    "All criteria met, some only by provider attestation. A clinician should "
+                                    "verify the attested items before approval.",
+                                    [f"{c.description} [{c.citation}] (attested)" for c in attested])
 
         elig = None
         if self.eligibility is not None and requirement != Requirement.UNKNOWN:

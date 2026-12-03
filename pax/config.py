@@ -13,6 +13,10 @@ from an environment variable so the same container runs in any environment.
   PAX_ELIGIBILITY_FHIR    "1" to read Coverage from PAX_FHIR_URL / PAX_DATA
   PAX_DB                  SQLite file for the audit log and the governed policy store
   PAX_REQUIRE_POLICY_TESTS "1" to require regression cases in every submitted pack
+  PAX_AUTO_CERTIFY        "1" lets PAS/X12 submissions that meet every criterion (in a policy marked
+                          auto_approve_eligible) be certified without a reviewer. Default off.
+  PAX_UM_WEBHOOK_URL      UM platform endpoint for case events (signed, retried)
+  PAX_UM_WEBHOOK_SECRET   HMAC secret for those events
 """
 from __future__ import annotations
 
@@ -45,6 +49,9 @@ class Settings:
     eligibility_fhir: bool = False
     db: str | None = None
     require_policy_tests: bool = False
+    auto_certify: bool = False
+    um_webhook_url: str | None = None
+    um_webhook_secret: str | None = None
 
     @classmethod
     def from_env(cls, **overrides) -> "Settings":
@@ -60,6 +67,9 @@ class Settings:
             eligibility_fhir=env.get("PAX_ELIGIBILITY_FHIR", "").lower() in _TRUE,
             db=env.get("PAX_DB"),
             require_policy_tests=env.get("PAX_REQUIRE_POLICY_TESTS", "").lower() in _TRUE,
+            auto_certify=env.get("PAX_AUTO_CERTIFY", "").lower() in _TRUE,
+            um_webhook_url=env.get("PAX_UM_WEBHOOK_URL"),
+            um_webhook_secret=env.get("PAX_UM_WEBHOOK_SECRET"),
         )
         for k, v in overrides.items():
             if v is not None and k in {f.name for f in fields(cls)}:
@@ -70,6 +80,7 @@ class Settings:
         """Safe-to-log view (no secrets)."""
         d = {f.name: getattr(self, f.name) for f in fields(self)}
         d["fhir_token"] = "***" if self.fhir_token else None
+        d["um_webhook_secret"] = "***" if self.um_webhook_secret else None
         return d
 
 
@@ -79,6 +90,7 @@ class Runtime:
     settings: Settings
     audit: object | None = None         # SqliteAuditLog
     policy_store: object | None = None  # PolicyStore
+    cases: object | None = None         # CaseStore
 
     def reload_policies(self) -> int:
         from .policy_store import build_registry
@@ -117,9 +129,11 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
                 return [r for src in clinical for r in src.resources(patient_id, resource_type)]
         eligibility = FhirCoverageEligibility(_Coverage())
 
-    audit = store = None
+    audit = store = cases = None
     if s.db:
+        from .cases import CaseStore
         audit = SqliteAuditLog(s.db)
         store = PolicyStore(s.db, require_tests=s.require_policy_tests)
+        cases = CaseStore(s.db)
     engine = Engine(build_registry(s.policies, store), sources, audit_sink=audit, eligibility=eligibility)
-    return Runtime(engine, s, audit, store)
+    return Runtime(engine, s, audit, store, cases)

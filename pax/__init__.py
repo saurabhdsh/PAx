@@ -9,13 +9,13 @@ from .engine import Engine  # noqa: E402
 from .explain import to_json, to_markdown, to_text  # noqa: E402
 from .extractors import KeywordExtractor, LLMExtractor  # noqa: E402
 from .models import (  # noqa: E402
-    ActionCode, Decision, NextAction, PARequest, Perspective, Requirement, Status,
+    ActionCode, Attestation, Decision, NextAction, PARequest, Perspective, Requirement, Status,
 )
 from .policy import PolicyPack, PolicyRegistry  # noqa: E402
 from .sources import FhirBundleSource, FhirServerSource, InMemorySource  # noqa: E402
 
 __all__ = [
-    "Engine", "PARequest", "Decision", "NextAction", "Perspective", "Requirement", "Status", "ActionCode",
+    "Engine", "PARequest", "Attestation", "Decision", "NextAction", "Perspective", "Requirement", "Status", "ActionCode",
     "PolicyPack", "PolicyRegistry", "FhirBundleSource", "FhirServerSource", "InMemorySource",
     "KeywordExtractor", "LLMExtractor", "to_json", "to_text", "to_markdown",
 ]

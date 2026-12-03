@@ -71,6 +71,21 @@ class EvidenceRef:
 
 
 @dataclass
+class Attestation:
+    """A provider's answer to a criterion question (e.g. from a DTR QuestionnaireResponse).
+
+    It is evidence, labelled as attestation; it never silently replaces data. Data
+    that already MET a criterion wins, and an attested-only "met" is routed to a
+    clinician on the payer side unless the policy accepts attestation for auto-approval.
+    """
+    criterion_id: str
+    value: bool
+    text: str = ""
+    reference: str = "QuestionnaireResponse/unknown"  # ResourceType/id
+    version: str = "0"
+
+
+@dataclass
 class CriterionResult:
     id: str
     description: str

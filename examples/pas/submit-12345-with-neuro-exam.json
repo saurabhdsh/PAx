@@ -1,0 +1,181 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "timestamp": "2026-12-03T09:30:00Z",
+  "entry": [
+    {
+      "fullUrl": "urn:uuid:claim-1",
+      "resource": {
+        "resourceType": "Claim",
+        "id": "claim-1",
+        "status": "active",
+        "identifier": [
+          {
+            "system": "urn:ehr:riverside:pa",
+            "value": "RVS-PA-2026-0042"
+          }
+        ],
+        "type": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/claim-type",
+              "code": "professional"
+            }
+          ]
+        },
+        "use": "preauthorization",
+        "patient": {
+          "reference": "Patient/ehr-pt-77"
+        },
+        "created": "2026-12-03T09:30:00Z",
+        "insurer": {
+          "reference": "Organization/acme"
+        },
+        "provider": {
+          "reference": "Practitioner/dr-rivera"
+        },
+        "priority": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/processpriority",
+              "code": "normal"
+            }
+          ]
+        },
+        "diagnosis": [
+          {
+            "sequence": 1,
+            "diagnosisCodeableConcept": {
+              "coding": [
+                {
+                  "system": "http://hl7.org/fhir/sid/icd-10-cm",
+                  "code": "G43.909"
+                }
+              ]
+            }
+          }
+        ],
+        "insurance": [
+          {
+            "sequence": 1,
+            "focal": true,
+            "coverage": {
+              "reference": "Coverage/cov-1"
+            }
+          }
+        ],
+        "item": [
+          {
+            "sequence": 1,
+            "productOrService": {
+              "coding": [
+                {
+                  "system": "http://www.ama-assn.org/go/cpt",
+                  "code": "70553",
+                  "display": "MRI brain without and with contrast"
+                }
+              ]
+            },
+            "servicedDate": "2026-12-03"
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:ehr-pt-77",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "ehr-pt-77",
+        "birthDate": "1984-03-14",
+        "gender": "female",
+        "identifier": [
+          {
+            "system": "urn:ehr:riverside:mrn",
+            "value": "MRN-555"
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:cov-1",
+      "resource": {
+        "resourceType": "Coverage",
+        "id": "cov-1",
+        "status": "active",
+        "subscriberId": "12345",
+        "beneficiary": {
+          "reference": "Patient/ehr-pt-77"
+        },
+        "payor": [
+          {
+            "reference": "Organization/acme"
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:acme",
+      "resource": {
+        "resourceType": "Organization",
+        "id": "acme",
+        "name": "ACME Health Plan",
+        "identifier": [
+          {
+            "system": "urn:pax:payer",
+            "value": "ACME"
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:dr-rivera",
+      "resource": {
+        "resourceType": "Practitioner",
+        "id": "dr-rivera",
+        "identifier": [
+          {
+            "system": "http://hl7.org/fhir/sid/us-npi",
+            "value": "1234567893"
+          }
+        ],
+        "name": [
+          {
+            "family": "Rivera",
+            "given": [
+              "Ana"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:note-neuro",
+      "resource": {
+        "resourceType": "DocumentReference",
+        "id": "note-neuro",
+        "status": "current",
+        "subject": {
+          "reference": "Patient/ehr-pt-77"
+        },
+        "type": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "11506-3",
+              "display": "Progress note"
+            }
+          ]
+        },
+        "date": "2026-12-02T15:00:00Z",
+        "content": [
+          {
+            "attachment": {
+              "contentType": "text/plain",
+              "data": "TmV1cm9sb2dpY2FsIGV4YW06IGNyYW5pYWwgbmVydmVzIElJLVhJSSBpbnRhY3QsIG5vIGZvY2FsIGRlZmljaXQsIHN0cmVuZ3RoIDUvNSwgZ2FpdCBub3JtYWwu"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
