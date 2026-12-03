@@ -39,6 +39,10 @@ def to_text(decision: Decision) -> str:
     ]
     if decision.policy_id:
         lines.append(f"Policy   {decision.policy_id} (v{decision.policy_version}) — {decision.policy_title}")
+    if decision.eligibility:
+        e = decision.eligibility
+        plan = f", plan {e['plan_id']}" if e.get("plan_id") else ""
+        lines.append(f"Coverage {e['status']}{plan} — {e['reason']}")
     if decision.missing:
         lines.append(f"Missing  {'; '.join(decision.missing)}")
     lines += ["", f"Next action: {decision.next_action.code.value}", f"  {decision.next_action.summary}"]

@@ -22,7 +22,7 @@ python3 -m pax check --patient 12345 --procedure 70553 --payer ACME --date 2026-
 python3 -m pax check --patient 12345 --procedure 70553 --payer ACME --date 2026-12-03 --perspective payer --format json
 python3 -m pax requires --procedure 70553 --payer ACME
 python3 -m pax pilot --cases examples/pilot/historical-cases.csv --review-minutes 20
-python3 -m unittest discover -s tests        # 22 tests
+python3 -m unittest discover -s tests        # 48 tests (server tests need .[test])
 ```
 
 ## Shadow pilot: prove it on historical cases first
@@ -57,6 +57,63 @@ The core runtime has **no dependencies** (Python ≥ 3.10, standard library only
 > isn't active, typing `pax` runs that instead and just sits on a blank screen
 > (press Ctrl-C). Use `paxi`, activate the venv (`source .venv/bin/activate`),
 > or run `python3 -m pax`.
+
+## Run as a service
+
+```bash
+pip install -e ".[server]"
+pax serve --dev                       # http://127.0.0.1:8080/docs — auth off, sample data, local audit DB
+```
+
+Production: give every system and person its own API key (only SHA-256 hashes are stored),
+then run the container inside your network.
+
+```bash
+pax keys create --name ehr-gateway --roles pa:check        --file keys.json
+pax keys create --name amy-policy  --roles policy:author   --file keys.json
+pax keys create --name dr-lee      --roles policy:approve  --file keys.json
+pax keys create --name compliance  --roles audit:read      --file keys.json
+
+docker build -t pax .
+docker run -p 8080:8080 -v $PWD/keys.json:/run/secrets/keys.json:ro -v pax-data:/data \
+  -e PAX_API_KEYS_FILE=/run/secrets/keys.json \
+  -e PAX_FHIR_URL=https://cdr.payer.internal/fhir/r4 -e PAX_FHIR_TOKEN=... \
+  -e PAX_CLAIMS_FHIR=1 -e PAX_ELIGIBILITY_FHIR=1 pax
+```
+
+| Endpoint | Role | Purpose |
+|---|---|---|
+| `POST /v1/requires` | `pa:check` | Is PA required? (no patient data) |
+| `POST /v1/check`, `/v1/check/batch` | `pa:check` | Full decision + cited trace; optional inline FHIR `bundle` |
+| `GET/POST /cds-services…` | `pa:check` | CDS Hooks `order-sign` / Da Vinci CRD |
+| `POST /v1/policies` | `policy:author` | Submit a draft policy pack |
+| `POST /v1/policies/{id}/versions/{v}/approve·reject·retire` | `policy:approve` | Governance; goes live without restart |
+| `GET /v1/decisions[/{id}]`, `/v1/audit/verify` | `audit:read` | Audit log and hash-chain verification |
+| `GET /health`, `/ready`, `/metrics`, `/version` | none | Probes and Prometheus metrics (no PHI) |
+
+Configuration is environment variables (`PAX_POLICIES`, `PAX_DATA`, `PAX_FHIR_URL`, `PAX_FHIR_TOKEN`,
+`PAX_CLAIMS_CSV`, `PAX_CLAIMS_FHIR`, `PAX_ELIGIBILITY_CSV`, `PAX_ELIGIBILITY_FHIR`, `PAX_DB`,
+`PAX_API_KEYS_FILE`, `PAX_REQUIRE_POLICY_TESTS`, `PAX_CDS_PAYER_ID`); see `pax/config.py`.
+The same flags work on the CLI: `pax --claims … --eligibility … --db … check …`.
+
+## Payer data
+
+- **Claims history** (`ClaimsHistorySource`): paid claim lines from a CSV extract or FHIR
+  `ExplanationOfBenefit` become `Procedure` evidence, so "no duplicate MRI in 6 months" sees
+  services the EHR never sent. Void and reversed lines are ignored.
+- **Eligibility** (`CsvEligibility`, `FhirCoverageEligibility`): coverage is checked on the
+  service date. Inactive coverage → `VERIFY_ELIGIBILITY`; unverifiable coverage is never
+  auto-approved. Still never a denial.
+
+## Governance and audit
+
+- **Policy store** (`PolicyStore`): draft → approve → active, with validation on submit,
+  four-eyes approval (approver ≠ submitter), regression cases embedded in the pack
+  (`"tests": [...]`, run on approval, failures block it), supersede/retire, and an
+  append-only history. See `examples/policy-drafts/`.
+- **Audit log** (`SqliteAuditLog`): every decision appended with a SHA-256 hash chain;
+  UPDATE/DELETE blocked by triggers; `verify()` detects any tampering. The file holds PHI:
+  keep it on encrypted storage.
 
 ## Ways to call the engine
 
@@ -118,9 +175,16 @@ pax/
   pilot.py         shadow pilot: replay historical cases, measure agreement
   interactive.py   guided menu mode (`pax` / `paxi` with no arguments)
   adapters/cds_hooks.py   CDS Hooks / Da Vinci CRD cards + coverage-information
+  payer_data.py    claims-history source, eligibility checkers (CSV, FHIR Coverage)
+  audit.py         tamper-evident SQLite decision log
+  policy_store.py  governed policy lifecycle with four-eyes and regression gate
+  config.py        PAX_* settings -> configured engine (shared by CLI, server, MCP)
+  server/          FastAPI service: auth (API keys + roles), endpoints, CDS Hooks
 examples/
   policies/        ACME ADX-204 MRI Brain (illustrative sample), ACME IMG-110 CT Head
   pilot/           sample historical cases for the shadow pilot
+  payer/           sample claims and eligibility extracts
+  policy-drafts/   ADX-204 v6.3 draft with embedded regression cases
   fhir/            patients 12345 (missing neuro exam), 67890 (complete), 24680 (contradicting evidence)
 tests/
 ```

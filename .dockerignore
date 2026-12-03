@@ -1,0 +1,8 @@
+.venv
+.git
+**/__pycache__
+_to_delete
+tests
+*.db
+*.db-*
+pilot-results

@@ -21,7 +21,7 @@ class DataSource(Protocol):
 
 
 def _patient_ref(res: dict[str, Any]) -> str | None:
-    for key in ("subject", "patient"):
+    for key in ("subject", "patient", "beneficiary"):
         ref = (res.get(key) or {}).get("reference")
         if ref:
             return ref.split("/")[-1]

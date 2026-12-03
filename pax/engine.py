@@ -19,7 +19,7 @@ from . import __version__
 from .evaluator import EvalContext, evaluate, open_items
 from .extractors import KeywordExtractor, NoteExtractor
 from .inference import infer
-from .models import Decision, PARequest, Perspective, Requirement, Status
+from .models import ActionCode, Decision, NextAction, PARequest, Perspective, Requirement, Status
 from .policy import PolicyRegistry
 from .sources import DataSource, FhirBundleSource
 
@@ -27,8 +27,9 @@ from .sources import DataSource, FhirBundleSource
 class Engine:
     def __init__(self, policies: PolicyRegistry, sources: Iterable[DataSource] = (),
                  extractors: Iterable[NoteExtractor] | None = None,
-                 audit_sink=None):
+                 audit_sink=None, eligibility=None):
         self.policies = policies
+        self.eligibility = eligibility  # EligibilityChecker | None (see pax.payer_data)
         self.sources = list(sources)
         self.extractors = list(extractors) if extractors is not None else [KeywordExtractor()]
         self.audit_sink = audit_sink  # callable(dict) -> None, e.g. append to an immutable log
@@ -63,6 +64,11 @@ class Engine:
             determination = Status.MET  # nothing to satisfy
 
         action = infer(request.perspective, requirement, criteria, pack)
+
+        elig = None
+        if self.eligibility is not None and requirement != Requirement.UNKNOWN:
+            elig = self.eligibility.check(request.patient_id, request.payer_id, as_of)
+            action = _apply_eligibility(action, elig, request.perspective)
         missing = [c.description for c in open_items(criteria, Status.UNKNOWN)] if criteria else []
 
         fp_src = {
@@ -70,6 +76,8 @@ class Engine:
             "as_of": as_of.isoformat(), "policy": f"{pack.policy_id}@{pack.version}#{pack.digest}" if pack else None,
             "evidence": sorted(ctx.touched), "engine": __version__,
         }
+        if elig is not None:  # only when configured, so fingerprints without eligibility are unchanged
+            fp_src["eligibility"] = [elig.status.value, elig.reference]
         fingerprint = hashlib.sha256(json.dumps(fp_src, sort_keys=True).encode()).hexdigest()
 
         decision = Decision(
@@ -86,7 +94,27 @@ class Engine:
             fingerprint=fingerprint,
             engine_version=__version__,
             evaluated_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            eligibility=elig.to_dict() if elig is not None else None,
         )
         if self.audit_sink:
             self.audit_sink(decision.to_dict())
         return decision
+
+
+def _apply_eligibility(action: NextAction, elig, perspective: Perspective) -> NextAction:
+    """Coverage gates the action; it never turns into a denial.
+
+    INACTIVE  -> VERIFY_ELIGIBILITY on both sides.
+    UNKNOWN   -> the payer side never auto-approves unverified coverage.
+    """
+    from .payer_data import CoverageStatus
+    if elig.status == CoverageStatus.INACTIVE:
+        return NextAction(ActionCode.VERIFY_ELIGIBILITY,
+                          f"Member coverage is not active for the service date. {elig.reason} "
+                          "Verify eligibility before proceeding.", list(action.items))
+    if (elig.status == CoverageStatus.UNKNOWN and perspective == Perspective.PAYER
+            and action.code == ActionCode.APPROVE_ELIGIBLE):
+        return NextAction(ActionCode.VERIFY_ELIGIBILITY,
+                          f"All criteria met, but coverage could not be verified ({elig.reason}). "
+                          "Verify eligibility before approval.", list(action.items))
+    return action

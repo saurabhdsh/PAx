@@ -9,3 +9,7 @@ pax-*.json
 pax-*.txt
 .DS_Store
 pilot-results/
+*.db
+*.db-shm
+*.db-wal
+keys.json

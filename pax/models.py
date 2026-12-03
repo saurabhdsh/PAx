@@ -42,6 +42,8 @@ class ActionCode(str, Enum):
     PEND_FOR_INFORMATION = "PEND_FOR_INFORMATION"
     ROUTE_TO_CLINICAL_REVIEW = "ROUTE_TO_CLINICAL_REVIEW"
     NO_PA_ON_FILE = "NO_PA_ON_FILE"
+    # Either side: member coverage is not active / not verifiable on the service date
+    VERIFY_ELIGIBILITY = "VERIFY_ELIGIBILITY"
 
 
 @dataclass
@@ -102,6 +104,7 @@ class Decision:
     fingerprint: str  # sha256 over request + policy version + evidence ids
     engine_version: str
     evaluated_at: str
+    eligibility: dict[str, Any] | None = None  # set when the engine has an eligibility checker
 
     def to_dict(self) -> dict[str, Any]:
         return _jsonable(asdict(self))

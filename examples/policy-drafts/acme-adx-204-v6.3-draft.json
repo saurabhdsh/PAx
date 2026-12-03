@@ -1,0 +1,503 @@
+{
+  "policy_id": "ADX-204",
+  "version": "6.3",
+  "title": "Advanced Imaging: MRI Brain",
+  "payer_id": "ACME",
+  "effective": "2027-01-01",
+  "source": {
+    "document": "ACME Medical Policy ADX-204 Advanced Imaging of the Brain (ILLUSTRATIVE SAMPLE)",
+    "compiled_by": "pax.compile draft, approved by clinical policy team",
+    "approved_on": null,
+    "change_note": "Illustrative v6.3 draft: adds embedded regression cases."
+  },
+  "applies_to": {
+    "service_codes": [
+      "70551",
+      "70552",
+      "70553"
+    ]
+  },
+  "pa_required": true,
+  "auto_approve_eligible": true,
+  "criteria": {
+    "id": "adx204",
+    "description": "MRI brain medical necessity",
+    "citation": "ADX-204",
+    "all_of": [
+      {
+        "id": "diagnosis",
+        "description": "Qualifying neurological diagnosis",
+        "citation": "ADX-204 §3.1",
+        "check": {
+          "type": "condition",
+          "codes": [
+            "G43",
+            "R51",
+            "G40",
+            "G35",
+            "R42",
+            "H53.4",
+            "C71"
+          ]
+        },
+        "hint": "active ICD-10 diagnosis such as migraine, headache, seizure or MS"
+      },
+      {
+        "id": "neuro-exam",
+        "description": "Neurological examination",
+        "citation": "ADX-204 §3.2",
+        "check": {
+          "type": "document",
+          "keywords": [
+            "neurological exam",
+            "neurologic exam",
+            "neuro exam",
+            "cranial nerves"
+          ],
+          "within_days": 30
+        },
+        "hint": "clinical note within 30 days documenting the exam"
+      },
+      {
+        "id": "indication",
+        "description": "Red-flag finding or failed conservative therapy",
+        "citation": "ADX-204 §3.3",
+        "any_of": [
+          {
+            "id": "red-flag",
+            "description": "Red-flag neurological finding",
+            "citation": "ADX-204 §3.3(a)",
+            "check": {
+              "type": "document",
+              "keywords": [
+                "focal deficit",
+                "papilledema",
+                "thunderclap",
+                "worst headache"
+              ],
+              "within_days": 60
+            }
+          },
+          {
+            "id": "conservative",
+            "description": "Trial of headache therapy",
+            "citation": "ADX-204 §3.3(b)",
+            "check": {
+              "type": "medication_trial",
+              "names": [
+                "sumatriptan",
+                "rizatriptan",
+                "topiramate",
+                "propranolol",
+                "amitriptyline"
+              ],
+              "min_days": 28
+            },
+            "hint": "at least 4 weeks of abortive or preventive therapy"
+          }
+        ]
+      },
+      {
+        "id": "no-duplicate",
+        "description": "No duplicate brain MRI in 6 months",
+        "citation": "ADX-204 §3.4",
+        "check": {
+          "type": "no_procedure",
+          "codes": [
+            "70551",
+            "70552",
+            "70553"
+          ],
+          "within_days": 180
+        }
+      },
+      {
+        "id": "renal",
+        "description": "Renal function adequate for gadolinium",
+        "citation": "ADX-204 §3.5",
+        "check": {
+          "type": "observation",
+          "code": "98979-8",
+          "comparator": ">=",
+          "value": 30,
+          "within_days": 90
+        },
+        "hint": "eGFR ≥ 30 within 90 days"
+      }
+    ]
+  },
+  "tests": [
+    {
+      "name": "complete documentation is approve-eligible",
+      "service_code": "70553",
+      "as_of": "2026-12-03",
+      "bundle": {
+        "resourceType": "Bundle",
+        "type": "collection",
+        "entry": [
+          {
+            "resource": {
+              "resourceType": "Patient",
+              "id": "67890",
+              "birthDate": "1979-09-02",
+              "gender": "male"
+            }
+          },
+          {
+            "resource": {
+              "resourceType": "Condition",
+              "id": "c2",
+              "subject": {
+                "reference": "Patient/67890"
+              },
+              "clinicalStatus": {
+                "coding": [
+                  {
+                    "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+                    "code": "active"
+                  }
+                ]
+              },
+              "code": {
+                "coding": [
+                  {
+                    "system": "http://hl7.org/fhir/sid/icd-10-cm",
+                    "code": "G43.109",
+                    "display": "Migraine with aura"
+                  }
+                ]
+              },
+              "onsetDateTime": "2026-03-11"
+            }
+          },
+          {
+            "resource": {
+              "resourceType": "MedicationStatement",
+              "id": "m2",
+              "status": "completed",
+              "subject": {
+                "reference": "Patient/67890"
+              },
+              "medicationCodeableConcept": {
+                "coding": [
+                  {
+                    "system": "http://www.nlm.nih.gov/research/umls/rxnorm",
+                    "code": "151226",
+                    "display": "topiramate 25 MG Oral Tablet"
+                  }
+                ]
+              },
+              "effectivePeriod": {
+                "start": "2026-09-01",
+                "end": "2026-11-01"
+              }
+            }
+          },
+          {
+            "resource": {
+              "resourceType": "Observation",
+              "id": "o2",
+              "status": "final",
+              "subject": {
+                "reference": "Patient/67890"
+              },
+              "code": {
+                "coding": [
+                  {
+                    "system": "http://loinc.org",
+                    "code": "98979-8",
+                    "display": "eGFR (CKD-EPI 2021)"
+                  }
+                ]
+              },
+              "valueQuantity": {
+                "value": 95,
+                "unit": "mL/min/1.73m2"
+              },
+              "effectiveDateTime": "2026-11-18"
+            }
+          },
+          {
+            "resource": {
+              "resourceType": "DocumentReference",
+              "id": "n2",
+              "status": "current",
+              "subject": {
+                "reference": "Patient/67890"
+              },
+              "type": {
+                "coding": [
+                  {
+                    "system": "http://loinc.org",
+                    "code": "11506-3",
+                    "display": "Progress note"
+                  }
+                ]
+              },
+              "date": "2026-11-25T09:00:00Z",
+              "content": [
+                {
+                  "attachment": {
+                    "contentType": "text/plain",
+                    "data": "SGVhZGFjaGUgd2l0aCB2aXN1YWwgYXVyYSwgaW5jcmVhc2luZyBmcmVxdWVuY3kuIE5ldXJvbG9naWNhbCBleGFtOiBjcmFuaWFsIG5lcnZlcyBJSS1YSUkgaW50YWN0LCBzdHJlbmd0aCA1LzUsIHJlZmxleGVzIHN5bW1ldHJpYy4gUGxhbjogTVJJIGJyYWluIHcvd28gY29udHJhc3Qu"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expect": {
+        "determination": "MET",
+        "action": "APPROVE_ELIGIBLE"
+      }
+    },
+    {
+      "name": "missing neuro exam pends, never denies",
+      "service_code": "70553",
+      "as_of": "2026-12-03",
+      "bundle": {
+        "resourceType": "Bundle",
+        "type": "collection",
+        "entry": [
+          {
+            "resource": {
+              "resourceType": "Patient",
+              "id": "12345",
+              "birthDate": "1984-03-14",
+              "gender": "female"
+            }
+          },
+          {
+            "resource": {
+              "resourceType": "Condition",
+              "id": "c1",
+              "subject": {
+                "reference": "Patient/12345"
+              },
+              "clinicalStatus": {
+                "coding": [
+                  {
+                    "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+                    "code": "active"
+                  }
+                ]
+              },
+              "code": {
+                "coding": [
+                  {
+                    "system": "http://hl7.org/fhir/sid/icd-10-cm",
+                    "code": "G43.909",
+                    "display": "Migraine, unspecified"
+                  }
+                ]
+              },
+              "onsetDateTime": "2026-05-02"
+            }
+          },
+          {
+            "resource": {
+              "resourceType": "MedicationStatement",
+              "id": "m1",
+              "status": "completed",
+              "subject": {
+                "reference": "Patient/12345"
+              },
+              "medicationCodeableConcept": {
+                "coding": [
+                  {
+                    "system": "http://www.nlm.nih.gov/research/umls/rxnorm",
+                    "code": "313167",
+                    "display": "sumatriptan 50 MG Oral Tablet"
+                  }
+                ]
+              },
+              "effectivePeriod": {
+                "start": "2026-08-15",
+                "end": "2026-10-20"
+              }
+            }
+          },
+          {
+            "resource": {
+              "resourceType": "Observation",
+              "id": "o1",
+              "status": "final",
+              "subject": {
+                "reference": "Patient/12345"
+              },
+              "code": {
+                "coding": [
+                  {
+                    "system": "http://loinc.org",
+                    "code": "98979-8",
+                    "display": "eGFR (CKD-EPI 2021)"
+                  }
+                ]
+              },
+              "valueQuantity": {
+                "value": 88,
+                "unit": "mL/min/1.73m2"
+              },
+              "effectiveDateTime": "2026-11-10"
+            }
+          },
+          {
+            "resource": {
+              "resourceType": "DocumentReference",
+              "id": "n1",
+              "status": "current",
+              "subject": {
+                "reference": "Patient/12345"
+              },
+              "type": {
+                "coding": [
+                  {
+                    "system": "http://loinc.org",
+                    "code": "11506-3",
+                    "display": "Progress note"
+                  }
+                ]
+              },
+              "date": "2026-11-20T10:30:00Z",
+              "content": [
+                {
+                  "attachment": {
+                    "contentType": "text/plain",
+                    "data": "UGF0aWVudCByZXBvcnRzIHdvcnNlbmluZyBoZWFkYWNoZXMgb3ZlciA2IHdlZWtzIGRlc3BpdGUgc3VtYXRyaXB0YW4uIE5ldXJvbG9naWNhbCBleGFtIGRlZmVycmVkIHRvIG5leHQgdmlzaXQuIFBsYW46IE1SSSBicmFpbiB3aXRoIGFuZCB3aXRob3V0IGNvbnRyYXN0Lg=="
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expect": {
+        "determination": "UNKNOWN",
+        "action": "PEND_FOR_INFORMATION"
+      }
+    },
+    {
+      "name": "duplicate MRI routes to clinician",
+      "service_code": "70553",
+      "as_of": "2026-12-03",
+      "bundle": {
+        "resourceType": "Bundle",
+        "type": "collection",
+        "entry": [
+          {
+            "resource": {
+              "resourceType": "Patient",
+              "id": "24680",
+              "birthDate": "1950-01-20",
+              "gender": "female"
+            }
+          },
+          {
+            "resource": {
+              "resourceType": "Condition",
+              "id": "c3",
+              "subject": {
+                "reference": "Patient/24680"
+              },
+              "clinicalStatus": {
+                "coding": [
+                  {
+                    "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+                    "code": "active"
+                  }
+                ]
+              },
+              "code": {
+                "coding": [
+                  {
+                    "system": "http://hl7.org/fhir/sid/icd-10-cm",
+                    "code": "R51.9",
+                    "display": "Headache, unspecified"
+                  }
+                ]
+              },
+              "onsetDateTime": "2026-08-01"
+            }
+          },
+          {
+            "resource": {
+              "resourceType": "Procedure",
+              "id": "p3",
+              "status": "completed",
+              "subject": {
+                "reference": "Patient/24680"
+              },
+              "code": {
+                "coding": [
+                  {
+                    "system": "http://www.ama-assn.org/go/cpt",
+                    "code": "70553",
+                    "display": "MRI brain without and with contrast"
+                  }
+                ]
+              },
+              "performedDateTime": "2026-09-05"
+            }
+          },
+          {
+            "resource": {
+              "resourceType": "Observation",
+              "id": "o3",
+              "status": "final",
+              "subject": {
+                "reference": "Patient/24680"
+              },
+              "code": {
+                "coding": [
+                  {
+                    "system": "http://loinc.org",
+                    "code": "98979-8",
+                    "display": "eGFR (CKD-EPI 2021)"
+                  }
+                ]
+              },
+              "valueQuantity": {
+                "value": 24,
+                "unit": "mL/min/1.73m2"
+              },
+              "effectiveDateTime": "2026-11-01"
+            }
+          },
+          {
+            "resource": {
+              "resourceType": "DocumentReference",
+              "id": "n3",
+              "status": "current",
+              "subject": {
+                "reference": "Patient/24680"
+              },
+              "type": {
+                "coding": [
+                  {
+                    "system": "http://loinc.org",
+                    "code": "11506-3",
+                    "display": "Progress note"
+                  }
+                ]
+              },
+              "date": "2026-11-28T14:00:00Z",
+              "content": [
+                {
+                  "attachment": {
+                    "contentType": "text/plain",
+                    "data": "UGVyc2lzdGVudCBoZWFkYWNoZS4gTmV1cm9sb2dpY2FsIGV4YW0gbm9uLWZvY2FsLiBQYXRpZW50IGRlc2NyaWJlcyB3b3JzdCBoZWFkYWNoZSBvZiBoZXIgbGlmZSBsYXN0IHdlZWsu"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expect": {
+        "determination": "NOT_MET",
+        "action": "ROUTE_TO_CLINICAL_REVIEW"
+      }
+    }
+  ]
+}

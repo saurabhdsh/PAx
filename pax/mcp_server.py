@@ -18,8 +18,9 @@ from .sources import InMemorySource
 
 
 def build_engine() -> Engine:
-    return Engine.from_paths(os.environ.get("PAX_POLICIES", "examples/policies"),
-                             os.environ.get("PAX_DATA") or None)
+    """Same configuration as the CLI and HTTP service (see pax.config for PAX_* variables)."""
+    from .config import build_runtime
+    return build_runtime().engine
 
 
 def tool_requires_pa(engine: Engine, payer_id: str, service_code: str) -> dict:

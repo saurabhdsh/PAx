@@ -1,0 +1,4 @@
+member_id,payer_id,plan_id,coverage_start,coverage_end,status
+12345,ACME,ACME-PPO-GOLD,2026-01-01,2026-12-31,active
+67890,ACME,ACME-HMO-SILVER,2025-01-01,,active
+24680,ACME,ACME-MA-PLUS,2024-01-01,2026-10-31,active

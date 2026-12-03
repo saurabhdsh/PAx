@@ -1,0 +1,6 @@
+claim_id,line,member_id,procedure_code,description,service_date,status
+CLM-88120,1,12345,70553,MRI brain without and with contrast,2026-08-20,paid
+CLM-88120,2,12345,A9579,Gadolinium contrast,2026-08-20,paid
+CLM-90411,1,67890,99214,Office visit established,2026-11-25,paid
+CLM-77302,1,67890,70551,MRI brain without contrast,2026-07-02,void
+CLM-61005,1,24680,99213,Office visit established,2026-11-30,paid

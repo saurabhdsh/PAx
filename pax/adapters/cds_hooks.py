@@ -35,7 +35,7 @@ def requests_from_hook(hook: dict[str, Any], payer_id: str) -> list[tuple[dict, 
 def _card(d: Decision) -> dict[str, Any]:
     indicator = {ActionCode.PROCEED_NO_PA: "info", ActionCode.SUBMIT_REQUEST: "info",
                  ActionCode.GATHER_DOCUMENTATION: "warning", ActionCode.REVIEW_CLINICAL_FIT: "warning",
-                 ActionCode.VERIFY_COVERAGE_RULES: "info"}.get(d.next_action.code, "info")
+                 ActionCode.VERIFY_COVERAGE_RULES: "info", ActionCode.VERIFY_ELIGIBILITY: "warning"}.get(d.next_action.code, "info")
     detail = d.next_action.summary
     if d.next_action.items:
         detail += "\n\n" + "\n".join(f"- {i}" for i in d.next_action.items)

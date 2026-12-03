@@ -135,6 +135,11 @@ def _summary(d: Decision) -> None:
     print(f" Prior authorization   {REQ_STYLE[d.requirement](S.bold(d.requirement.value))}")
     if d.policy_id:
         print(f" Policy                {d.policy_id} v{d.policy_version} — {d.policy_title}")
+    if d.eligibility:
+        e = d.eligibility
+        ok = e["status"] == "ACTIVE"
+        print(f" Coverage              {(S.green if ok else S.red)(e['status'])}"
+              f"{'  ' + e['plan_id'] if e.get('plan_id') else ''}  {S.dim(e['reason'])}")
     if d.criteria:
         color = STATUS_COLOR[d.determination]
         print(f" Criteria              {color(MARK[d.determination] + ' ' + d.determination.value)}"
