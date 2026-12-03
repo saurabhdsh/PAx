@@ -26,12 +26,67 @@ from datetime import datetime, timezone
 from typing import Any
 
 from . import cases as C
-from .dtr import attestations_from_response
+from .dtr import attestations_from_response, davinci_version
 from .engine import Engine
 from .models import ActionCode, Attestation, Decision, PARequest, Perspective, Requirement
 from .sources import InMemorySource
 
 X12_306 = "https://codesystem.x12.org/005010/306"
+PAS = "http://hl7.org/fhir/us/davinci-pas/StructureDefinition"
+PROFILE_RESPONSE_BUNDLE = f"{PAS}/profile-pas-response-bundle"
+PROFILE_CLAIMRESPONSE = f"{PAS}/profile-claimresponse"
+PROFILE_INQUIRY_BUNDLE = f"{PAS}/profile-pas-inquiry-response-bundle"
+PROFILE_INQUIRY_CLAIMRESPONSE = f"{PAS}/profile-claiminquiryresponse"
+PROFILE_COMMREQ = f"{PAS}/profile-communicationrequest"
+SERVICE_LINE_NUMBER = f"{PAS}/extension-serviceLineNumber"
+# Default LOINC attachment type requested per criterion check type (a policy leaf can set "loinc").
+DEFAULT_LOINC = {"document": "11506-3", "condition": "11506-3", "medication_trial": "11506-3",
+                 "observation": "11502-2", "no_procedure": "18748-4", "age": "11506-3"}
+
+
+def _narrative(paragraphs: list[str]) -> dict[str, str]:
+    """Minimal generated XHTML narrative so EHR users see a readable summary."""
+    from html import escape
+    body = "".join(f"<p>{escape(p)}</p>" for p in paragraphs if p)
+    return {"status": "generated", "div": f'<div xmlns="http://www.w3.org/1999/xhtml">{body}</div>'}
+
+
+def fhir_base() -> str:
+    """Base for RESTful fullUrls in PAx response bundles (PAX_PUBLIC_BASE_URL + /fhir)."""
+    import os
+    return (os.environ.get("PAX_PUBLIC_BASE_URL") or "http://pax.local").rstrip("/") + "/fhir"
+
+
+def _full_url(resource: dict[str, Any]) -> str:
+    return f"{fhir_base()}/{resource['resourceType']}/{resource['id']}"
+
+
+def _leaf_nodes(node: dict[str, Any], out: dict[str, dict]) -> dict[str, dict]:
+    if "check" in node:
+        out[node["id"]] = node
+    for k in node.get("all_of", []) + node.get("any_of", []) + ([node["not"]] if "not" in node else []):
+        _leaf_nodes(k, out)
+    return out
+
+
+def _document_requests(engine: Engine, d: Decision) -> list[dict[str, str]]:
+    """What to ask the provider for: one entry per criterion that lacks evidence."""
+    from .evaluator import open_items
+    from .models import Status
+    if d.criteria is None:
+        return []
+    pack = engine.policies.lookup(d.request.payer_id, d.request.service_code)
+    nodes = _leaf_nodes(pack.criteria, {}) if pack else {}
+    out = []
+    for c in open_items(d.criteria, Status.UNKNOWN):
+        if c.children:
+            continue
+        node = nodes.get(c.id, {})
+        loinc = node.get("loinc") or node.get("check", {}).get("loinc") or \
+            DEFAULT_LOINC.get(node.get("check", {}).get("type"), "11506-3")
+        hint = f" ({c.requirement_hint})" if c.requirement_hint else ""
+        out.append({"criterion": c.id, "loinc": loinc, "text": f"{c.description}{hint} [{c.citation}]"})
+    return out
 REVIEW_ACTION = "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-reviewAction"
 REVIEW_ACTION_CODE = "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-reviewActionCode"
 X12_TEXT = {"A1": "Certified in total", "A2": "Certified - partial", "A3": "Not certified", "A4": "Pended",
@@ -50,6 +105,7 @@ class ServiceLine:
     code: str
     service_date: str | None = None
     description: str = ""
+    cancelled: bool = False  # certificationType 3 on this line
 
 
 @dataclass
@@ -65,7 +121,18 @@ class Submission:
     attestations: list[Attestation] = field(default_factory=list)
     raw: Any = None
     meta: dict[str, Any] = field(default_factory=dict)  # echo-back data for responses
+    related: list[str] = field(default_factory=list)    # identifiers / claim ids of prior requests (updates)
+    cancel: bool = False                                 # every line cancelled (certificationType 3)
 
+
+CERT_TYPE = "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-certificationType"
+
+
+def apply_payer_aliases(sub: Submission, aliases: dict[str, str] | None) -> Submission:
+    """Map the insurer identifier on the wire (e.g. an NPI or payer id) to the PAx payer id."""
+    if aliases:
+        sub.payer_id = aliases.get(sub.payer_id, aliases.get(sub.payer_id.upper(), sub.payer_id)).upper()
+    return sub
 
 # ===================================================================== parsing
 def _index_bundle(bundle: dict[str, Any]) -> tuple[list[dict], dict[str, dict]]:
@@ -145,7 +212,9 @@ def parse_pas_bundle(bundle: dict[str, Any]) -> Submission:
             raise PasError(f"Claim.item[{i}] has no productOrService code")
         when = it.get("servicedDate") or (it.get("servicedPeriod") or {}).get("start")
         items.append(ServiceLine(int(it.get("sequence", i)), code, when[:10] if when else None,
-                                 next((c.get("display", "") for c in it["productOrService"].get("coding", [])), "")))
+                                 next((c.get("display", "") for c in it["productOrService"].get("coding", [])), ""),
+                                 cancelled=any(e.get("url") == CERT_TYPE and _first_code(e.get("valueCodeableConcept")) == "3"
+                                               for e in it.get("extension") or [])))
     if not items:
         raise PasError("Claim has no items")
 
@@ -153,6 +222,10 @@ def parse_pas_bundle(bundle: dict[str, Any]) -> Submission:
                     for a in attestations_from_response(r)]
     ident = next((i.get("value") for i in claim.get("identifier", []) if i.get("value")), None) or claim.get("id")
     return Submission(
+        related=[v for rel in claim.get("related") or [] for v in (
+            ((rel.get("claim") or {}).get("identifier") or {}).get("value"),
+            ((rel.get("claim") or {}).get("reference") or "").split("/")[-1] or None) if v],
+        cancel=all(i.cancelled for i in items),
         source="pas", external_id=ident, patient_id=str(member), payer_id=str(payer).upper(),
         priority=C.EXPEDITED if _first_code(claim.get("priority")) in ("stat", "urgent") else C.STANDARD,
         items=items,
@@ -186,12 +259,26 @@ def _item_outcome(d: Decision, auto_certify: bool) -> tuple[str, str, str]:
 def process_submission(engine: Engine, store: C.CaseStore, sub: Submission, *, auto_certify: bool = False,
                        actor: str = "pax") -> tuple[dict[str, Any], list[Decision]]:
     existing = store.find(sub.payer_id, sub.external_id)
+    for ref in ([] if existing else sub.related):  # an update points at the prior request
+        existing = store.find(sub.payer_id, ref) or store.find_by_claim_id(sub.payer_id, ref)
+        if existing:
+            break
     if existing and existing["status"] in C.FINAL:
         return existing, []  # decided: return the standing answer, never re-decide
+    if sub.cancel:
+        if not existing:
+            raise C.CaseError("cancellation does not match an open prior authorization request")
+        return store.cancel_by_requester(existing["case_id"], actor), []
 
     sources = ([sub.evidence] + engine.sources) if sub.evidence is not None else None
     decisions, lines = [], []
     for line in sub.items:
+        if line.cancelled:
+            lines.append({"sequence": line.sequence, "code": line.code, "service_date": line.service_date,
+                          "description": line.description, "status": C.CANCELLED, "x12": "C",
+                          "message": "Cancelled by the requester.", "pax_action": "CANCELLED", "decision_id": None,
+                          "missing": [], "items": [], "policy": None, "requests": []})
+            continue
         d = engine.check(PARequest(sub.patient_id, line.code, sub.payer_id, Perspective.PAYER,
                                    diagnosis_codes=sub.diagnosis_codes, service_date=line.service_date,
                                    context={"source": sub.source, "external_id": sub.external_id,
@@ -202,9 +289,10 @@ def process_submission(engine: Engine, store: C.CaseStore, sub: Submission, *, a
         lines.append({"sequence": line.sequence, "code": line.code, "service_date": line.service_date,
                       "description": line.description, "status": status, "x12": x12, "message": msg,
                       "pax_action": d.next_action.code.value, "decision_id": d.decision_id,
-                      "missing": d.missing, "items": d.next_action.items, "policy": d.policy_id})
+                      "missing": d.missing, "items": d.next_action.items, "policy": d.policy_id,
+                      "requests": _document_requests(engine, d) if status == C.PENDED_INFO else []})
 
-    statuses = {l["status"] for l in lines}
+    statuses = {l["status"] for l in lines if l["status"] != C.CANCELLED}
     case_status = next(s for s in _STATUS_RANK if s in statuses)
     if case_status == C.NOT_REQUIRED and C.APPROVED in statuses:
         case_status = C.APPROVED
@@ -238,19 +326,21 @@ def line_codes(case: dict[str, Any]) -> list[dict[str, Any]]:
     det = case.get("determination")
     if det and case["status"] in FINAL_CODE:
         for l in lines:
-            if l["x12"] == "NA":  # not-required lines keep their answer
+            if l["x12"] in ("NA", "C"):  # not-required and cancelled lines keep their answer
                 continue
             l["x12"] = FINAL_CODE[case["status"]]
             l["message"] = det.get("reason_text") or X12_TEXT[l["x12"]]
             l["reason_code"] = det.get("reason_code")
     elif det:  # reviewer pended
         for l in lines:
-            l["x12"], l["message"] = "A4", det.get("note") or "Pended by reviewer."
+            if l["x12"] not in ("NA", "C"):
+                l["x12"], l["message"] = "A4", det.get("note") or "Pended by reviewer."
     return lines
 
 
 # ===================================================================== FHIR response
-def claim_response_bundle(case: dict[str, Any]) -> dict[str, Any]:
+def claim_response_bundle(case: dict[str, Any], inquiry: bool = False) -> dict[str, Any]:
+    """PAS response Bundle for a case. `inquiry=True` uses the $inquire response profiles."""
     ctx = case.get("response_body") or {}
     meta = ctx.get("meta") or {}
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -272,18 +362,37 @@ def claim_response_bundle(case: dict[str, Any]) -> dict[str, Any]:
                       "adjudication": [{"category": {"coding": [{
                           "system": "http://terminology.hl7.org/CodeSystem/adjudication", "code": "submitted"}]},
                           "extension": [{"url": REVIEW_ACTION, "extension": sub_ext}]}]})
-        if not final and l["status"] == C.PENDED_INFO and l["items"]:
-            cid = f"pax-rfi-{case['case_id']}-{l['sequence']}"
-            comm_reqs.append({"reference": f"CommunicationRequest/{cid}"})
-            entries.append({"fullUrl": f"urn:uuid:{cid}", "resource": {
-                "resourceType": "CommunicationRequest", "id": cid, "status": "active",
-                "subject": meta.get("patient_ref") or {"reference": f"Patient/{case['patient_id']}"},
-                "about": [{"reference": f"ClaimResponse/{cr_id}"}],
-                "payload": [{"contentString": f"Item {l['sequence']} ({l['code']}): {item}"} for item in l["items"]],
-                "authoredOn": now}})
+        if not final and l["status"] == C.PENDED_INFO:
+            for n, req in enumerate(l.get("requests") or [], 1):
+                cid = f"pax-rfi-{case['case_id']}-{l['sequence']}-{n}"
+                comm = {
+                    "resourceType": "CommunicationRequest", "id": cid, "meta": {"profile": [PROFILE_COMMREQ]},
+                    "identifier": [{"system": "urn:pax:rfi", "value": cid}],
+                    "status": "active",
+                    "subject": meta.get("patient_ref") or {"reference": f"Patient/{case['patient_id']}"},
+                    "about": [{"reference": f"ClaimResponse/{cr_id}"}],
+                    "payload": [{"contentString": req["loinc"]}],
+                    "note": [{"text": f"Item {l['sequence']} ({l['code']}): {req['text']}"}],
+                    "authoredOn": now,
+                }
+                comm["text"] = _narrative([f"Documentation requested for item {l['sequence']} ({l['code']}):",
+                                           req["text"], f"LOINC attachment type {req['loinc']}"])
+                if meta.get("insurer", {}).get("reference"):
+                    comm["requester"] = meta["insurer"]
+                if meta.get("provider", {}).get("reference"):
+                    comm["recipient"] = [meta["provider"]]
+                line_ext = [{"url": SERVICE_LINE_NUMBER, "valuePositiveInt": int(l["sequence"])}]
+                if davinci_version() == "2.0":   # PAS 2.0.1: on the payload
+                    comm["payload"][0]["extension"] = line_ext
+                else:                            # PAS 2.2: on the CommunicationRequest
+                    comm["extension"] = line_ext
+                comm_reqs.append({"reference": f"CommunicationRequest/{cid}"})
+                entries.append({"fullUrl": _full_url(comm), "resource": comm})
 
     response = {
-        "resourceType": "ClaimResponse", "id": cr_id, "status": "active",
+        "resourceType": "ClaimResponse", "id": cr_id,
+        "meta": {"profile": [PROFILE_INQUIRY_CLAIMRESPONSE if inquiry else PROFILE_CLAIMRESPONSE]},
+        "status": "active",
         "type": meta.get("type") or {"coding": [{"system": "http://terminology.hl7.org/CodeSystem/claim-type",
                                                  "code": "professional"}]},
         "use": "preauthorization",
@@ -292,7 +401,8 @@ def claim_response_bundle(case: dict[str, Any]) -> dict[str, Any]:
         "insurer": meta.get("insurer") or {"display": case["payer_id"]},
         "requestor": meta.get("provider"),
         "request": {"identifier": (meta.get("claim_identifier") or [{"value": case.get("external_id")}])[0]},
-        "outcome": "complete" if final else "queued",
+        # PAS: the response is complete; pended items are signalled per item with review action A4.
+        "outcome": "complete",
         "disposition": _disposition(case),
         "identifier": [{"system": "urn:pax:case", "value": case["case_id"]}],
         "item": items,
@@ -301,11 +411,18 @@ def claim_response_bundle(case: dict[str, Any]) -> dict[str, Any]:
         response["preAuthRef"] = case["auth_number"]
     if comm_reqs:
         response["communicationRequest"] = comm_reqs
+    response["text"] = _narrative(
+        [f"Prior authorization {case['case_id']}: {response['disposition']}"]
+        + [f"Item {l['sequence']} ({l['code']}): {X12_TEXT[l['x12']]} — {l['message']}" for l in lines]
+        + ([f"Authorization number: {case['auth_number']}"] if response.get("preAuthRef") else []))
     response = {k: v for k, v in response.items() if v is not None}
-    head = [{"fullUrl": f"urn:uuid:{cr_id}", "resource": response}]
-    if meta.get("patient"):
-        head.append({"fullUrl": f"urn:uuid:patient-{case['case_id']}", "resource": meta["patient"]})
-    return {"resourceType": "Bundle", "type": "collection", "timestamp": now, "entry": head + entries}
+    head = [{"fullUrl": _full_url(response), "resource": response}]
+    for res in (meta.get("patient"), meta.get("insurer_resource")):
+        if res and res.get("id"):
+            head.append({"fullUrl": _full_url(res), "resource": res})
+    return {"resourceType": "Bundle", "meta": {"profile": [PROFILE_INQUIRY_BUNDLE if inquiry else PROFILE_RESPONSE_BUNDLE]},
+            "identifier": {"system": "urn:pax:response", "value": f"{case['case_id']}-{secrets.token_hex(4)}"},
+            "type": "collection", "timestamp": now, "entry": head + entries}
 
 
 def _disposition(case: dict[str, Any]) -> str:
@@ -371,11 +488,14 @@ def questionnaire_package(engine: Engine, params: dict[str, Any]) -> dict[str, A
         when = order.get("occurrenceDateTime") or (order.get("occurrencePeriod") or {}).get("start")
         d = engine.check(PARequest(member, code, payer, Perspective.PROVIDER,
                                    service_date=when[:10] if when else None, context={"source": "dtr"}))
-        qr = prefill(d, q)
-        out.append({"name": "PackageBundle", "resource": {
+        qr = prefill(d, q, {"reference": f"Coverage/{coverage['id']}"} if coverage.get("id")
+                     else {"identifier": {"value": str(member)}, "display": f"Coverage for member {member}"},
+                     {"reference": f"{order['resourceType']}/{order['id']}"} if order.get("id")
+                     else {"display": f"{order.get('resourceType', 'Order')} for {code}"})
+        out.append({"name": "packagebundle", "resource": {
             "resourceType": "Bundle", "type": "collection",
-            "entry": [{"fullUrl": f"{q['url']}|{q['version']}", "resource": q},
-                      {"fullUrl": f"urn:uuid:{qr['id']}", "resource": qr}]}})
+            "entry": [{"fullUrl": _full_url(q), "resource": q},
+                      {"fullUrl": _full_url(qr), "resource": qr}]}})
     if not out:
         out.append({"name": "outcome", "resource": {"resourceType": "OperationOutcome", "issue": [
             {"severity": "information", "code": "informational",

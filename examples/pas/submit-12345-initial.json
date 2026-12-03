@@ -4,7 +4,7 @@
   "timestamp": "2026-12-03T09:30:00Z",
   "entry": [
     {
-      "fullUrl": "urn:uuid:claim-1",
+      "fullUrl": "http://ehr.riverside.example/fhir/Claim/claim-1",
       "resource": {
         "resourceType": "Claim",
         "id": "claim-1",
@@ -71,8 +71,7 @@
               "coding": [
                 {
                   "system": "http://www.ama-assn.org/go/cpt",
-                  "code": "70553",
-                  "display": "MRI brain without and with contrast"
+                  "code": "70553"
                 }
               ]
             },
@@ -82,7 +81,7 @@
       }
     },
     {
-      "fullUrl": "urn:uuid:ehr-pt-77",
+      "fullUrl": "http://ehr.riverside.example/fhir/Patient/ehr-pt-77",
       "resource": {
         "resourceType": "Patient",
         "id": "ehr-pt-77",
@@ -93,11 +92,19 @@
             "system": "urn:ehr:riverside:mrn",
             "value": "MRN-555"
           }
+        ],
+        "name": [
+          {
+            "family": "Doe",
+            "given": [
+              "Jamie"
+            ]
+          }
         ]
       }
     },
     {
-      "fullUrl": "urn:uuid:cov-1",
+      "fullUrl": "http://ehr.riverside.example/fhir/Coverage/cov-1",
       "resource": {
         "resourceType": "Coverage",
         "id": "cov-1",
@@ -114,7 +121,7 @@
       }
     },
     {
-      "fullUrl": "urn:uuid:acme",
+      "fullUrl": "http://ehr.riverside.example/fhir/Organization/acme",
       "resource": {
         "resourceType": "Organization",
         "id": "acme",
@@ -124,11 +131,12 @@
             "system": "urn:pax:payer",
             "value": "ACME"
           }
-        ]
+        ],
+        "active": true
       }
     },
     {
-      "fullUrl": "urn:uuid:dr-rivera",
+      "fullUrl": "http://ehr.riverside.example/fhir/Practitioner/dr-rivera",
       "resource": {
         "resourceType": "Practitioner",
         "id": "dr-rivera",
@@ -148,5 +156,9 @@
         ]
       }
     }
-  ]
+  ],
+  "identifier": {
+    "system": "urn:ehr:riverside:bundle",
+    "value": "submit-12345-initial"
+  }
 }

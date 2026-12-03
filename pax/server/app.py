@@ -56,8 +56,8 @@ from ..models import PARequest, Perspective
 from ..policy_store import WorkflowError
 from ..sources import InMemorySource
 from .. import cases as C
-from ..pas import (PasError, claim_response_bundle, inquire_claim_identifier, operation_outcome, parse_pas_bundle,
-                   process_submission, questionnaire_package)
+from ..pas import (PasError, apply_payer_aliases, claim_response_bundle, inquire_claim_identifier, operation_outcome,
+                   parse_pas_bundle, process_submission, questionnaire_package)
 from ..x12 import X12Error, build_278_response, parse_278
 from .auth import (ADMIN, AUDIT_READ, PA_CHECK, PA_INQUIRE, PA_SUBMIT, POLICY_APPROVE, POLICY_AUTHOR, ROLES, UM_DECIDE,
                    KeyStore, Principal)
@@ -455,6 +455,7 @@ def create_app(runtime: Runtime | None = None, keys: KeyStore | None = None, dev
 
     def _submit(sub, p: Principal) -> dict:
         cases = _needs(rt.cases, "case store")
+        apply_payer_aliases(sub, rt.settings.payer_aliases)
         case, _ = process_submission(rt.engine, cases, sub, auto_certify=rt.settings.auto_certify,
                                      actor=f"pax:{p.name}")
         wake.set()
@@ -481,11 +482,13 @@ def create_app(runtime: Runtime | None = None, keys: KeyStore | None = None, dev
             payer, ident = inquire_claim_identifier(bundle)
         except PasError as e:
             return _fhir(operation_outcome(str(e)), 400)
+        aliases = rt.settings.payer_aliases or {}
+        payer = aliases.get(payer or "", payer)
         case = cases.find(payer or "", ident) if payer else None
         if case is None:
             return _fhir(operation_outcome("no prior authorization request matches that Claim identifier",
                                            "not-found"), 404)
-        return _fhir(claim_response_bundle(case))
+        return _fhir(claim_response_bundle(case, inquiry=True))
 
     @app.post("/x12/278", tags=["x12"], response_class=PlainTextResponse)
     async def x12_278(request: Request, p: Principal = Depends(require(PA_SUBMIT))):

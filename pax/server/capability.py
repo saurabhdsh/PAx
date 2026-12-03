@@ -20,8 +20,13 @@ IG = {
 OPERATIONS = {
     "submit": "http://hl7.org/fhir/us/davinci-pas/OperationDefinition/Claim-submit",
     "inquire": "http://hl7.org/fhir/us/davinci-pas/OperationDefinition/Claim-inquiry",
-    "questionnaire-package": "http://hl7.org/fhir/us/davinci-dtr/OperationDefinition/Questionnaire-package",
+    "questionnaire-package": "http://hl7.org/fhir/us/davinci-dtr/OperationDefinition/questionnaire-package",
 }
+# Server capability statements PAx implements (PAS: payer-side intermediary/endpoint; DTR: payer service)
+INSTANTIATES = [
+    "http://hl7.org/fhir/us/davinci-pas/CapabilityStatement/IntermediaryCapabilities",
+    "http://hl7.org/fhir/us/davinci-dtr/CapabilityStatement/dtr-payer-service",
+]
 OAUTH_URIS = "http://fhir-registry.smarthealthit.org/StructureDefinition/oauth-uris"
 
 
@@ -32,16 +37,17 @@ def capability_statement(base_url: str, token_url: str | None, authorize_url: st
     if smart_enabled:
         security["service"] = [{"coding": [{"system": "http://terminology.hl7.org/CodeSystem/restful-security-service",
                                             "code": "SMART-on-FHIR"}], "text": "OAuth2 using SMART-on-FHIR profile"}]
-        uris = [{"url": "token", "valueUri": token_url}] if token_url else []
-        if authorize_url:
-            uris.append({"url": "authorize", "valueUri": authorize_url})
-        if uris:
-            security["extension"] = [{"url": OAUTH_URIS, "extension": uris}]
+        # The SMART oauth-uris extension requires both endpoints; backend-services-only
+        # servers advertise the token endpoint through /.well-known/smart-configuration instead.
+        if token_url and authorize_url:
+            security["extension"] = [{"url": OAUTH_URIS, "extension": [{"url": "token", "valueUri": token_url},
+                                                                      {"url": "authorize", "valueUri": authorize_url}]}]
     return {
         "resourceType": "CapabilityStatement",
         "status": "active",
         "date": datetime.now(timezone.utc).date().isoformat(),
         "kind": "instance",
+        "instantiates": INSTANTIATES,
         "software": {"name": "PAx Prior Authorization Intelligence Runtime", "version": __version__},
         "implementation": {"description": "PAx prior authorization FHIR endpoints", "url": f"{base_url}/fhir"},
         "fhirVersion": "4.0.1",

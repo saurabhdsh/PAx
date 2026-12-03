@@ -197,7 +197,7 @@ class SmartServerTests(unittest.TestCase):
         self.assertEqual((cap["resourceType"], cap["fhirVersion"]), ("CapabilityStatement", "4.0.1"))
         sec = cap["rest"][0]["security"]
         self.assertEqual(sec["service"][0]["coding"][0]["code"], "SMART-on-FHIR")
-        self.assertEqual(sec["extension"][0]["extension"][0]["valueUri"], "https://pax.test/oauth/token")
+        self.assertNotIn("extension", sec)  # oauth-uris needs authorize too; backend-only uses .well-known
         jwks = self.c.get("/oauth/jwks").json()
         self.assertEqual(jwks["keys"][0]["kty"], "EC")
         self.assertNotIn("d", jwks["keys"][0])  # never the private part

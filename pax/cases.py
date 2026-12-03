@@ -185,6 +185,28 @@ class CaseStore:
             self._outbox("case.created", case)
             return case
 
+    def find_by_claim_id(self, payer_id: str, claim_id: str | None) -> dict[str, Any] | None:
+        """Match an update's Claim.related reference against the original Claim resource id."""
+        if not claim_id:
+            return None
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM pax_cases WHERE payer_id=? AND json_extract(response_body, '$.meta.claim_id')=?"
+                " ORDER BY received_at DESC LIMIT 1", (payer_id.upper(), claim_id)).fetchone()
+        return self._decode(row) if row else None
+
+    def cancel_by_requester(self, case_id: str, actor: str = "requester") -> dict[str, Any]:
+        with self._tx():
+            case = self._row(case_id)
+            if case["status"] not in OPEN:
+                raise CaseError(f"case {case_id} is already {case['status']}")
+            self._db.execute("UPDATE pax_cases SET status=?, updated_at=?, decided_at=?, decided_by=? WHERE case_id=?",
+                             (CANCELLED, _iso(_now()), _iso(_now()), actor, case_id))
+            self._log(case_id, "CANCELLED_BY_REQUESTER", actor)
+            case = self._row(case_id)
+            self._outbox("case.updated", case)
+            return case
+
     def reevaluated(self, case_id: str, *, status: str, pax_action: str, missing: list[str], decision_ids: list[str],
                     request_body: Any = None, actor: str = "pax") -> dict[str, Any]:
         """Provider sent more information; PAx re-ran. Only open cases change."""

@@ -17,6 +17,8 @@ from an environment variable so the same container runs in any environment.
                           auto_approve_eligible) be certified without a reviewer. Default off.
   PAX_UM_WEBHOOK_URL      UM platform endpoint for case events (signed, retried)
   PAX_UM_WEBHOOK_SECRET   HMAC secret for those events
+  PAX_PAYER_ALIASES       JSON (or file) mapping insurer identifiers on the wire to PAx payer ids
+  PAX_DAVINCI_VERSION     "2.2" (default, CRD/DTR/PAS 2.2.x) or "2.0" (the 2.0.1 IGs CMS-0057-F recommends)
 """
 from __future__ import annotations
 
@@ -37,6 +39,15 @@ def _bundled(rel: str) -> str:
     return str(p) if p.exists() else rel
 
 
+def _aliases(raw: str | None) -> dict[str, str] | None:
+    """PAX_PAYER_ALIASES: JSON object or path to one, e.g. {"1234567893": "ACME"}."""
+    if not raw:
+        return None
+    import json
+    text = Path(raw).read_text() if not raw.lstrip().startswith("{") else raw
+    return {str(k).upper(): str(v).upper() for k, v in json.loads(text).items()}
+
+
 @dataclass
 class Settings:
     policies: str | None = None
@@ -52,6 +63,7 @@ class Settings:
     auto_certify: bool = False
     um_webhook_url: str | None = None
     um_webhook_secret: str | None = None
+    payer_aliases: dict[str, str] | None = None
 
     @classmethod
     def from_env(cls, **overrides) -> "Settings":
@@ -70,6 +82,7 @@ class Settings:
             auto_certify=env.get("PAX_AUTO_CERTIFY", "").lower() in _TRUE,
             um_webhook_url=env.get("PAX_UM_WEBHOOK_URL"),
             um_webhook_secret=env.get("PAX_UM_WEBHOOK_SECRET"),
+            payer_aliases=_aliases(env.get("PAX_PAYER_ALIASES")),
         )
         for k, v in overrides.items():
             if v is not None and k in {f.name for f in fields(cls)}:

@@ -22,7 +22,7 @@ python3 -m pax check --patient 12345 --procedure 70553 --payer ACME --date 2026-
 python3 -m pax check --patient 12345 --procedure 70553 --payer ACME --date 2026-12-03 --perspective payer --format json
 python3 -m pax requires --procedure 70553 --payer ACME
 python3 -m pax pilot --cases examples/pilot/historical-cases.csv --review-minutes 20
-python3 -m unittest discover -s tests        # 84 tests (server tests need .[test])
+python3 -m unittest discover -s tests        # 94 tests (server tests need .[test])
 ```
 
 ## Shadow pilot: prove it on historical cases first
@@ -181,7 +181,16 @@ Discovery: `GET /.well-known/smart-configuration` (also under `/fhir/`) and
   times and on-time percentages for standard and expedited requests.
 
 Samples: `examples/pas/` (initial submission and a resubmission with the missing note),
+`examples/pas/hl7-official/` (the PAS IG's own example requests, CC0),
 `examples/x12/278-request-67890.x12`.
+
+PAS updates (`Claim.related`) re-evaluate the original case; `certificationType` 3 cancels a
+line (all lines cancelled cancels the case). `PAX_PAYER_ALIASES` maps insurer identifiers on
+the wire (e.g. `{"1234567893": "ACME"}`) to PAx payer ids.
+
+**Conformance:** every FHIR artifact PAx emits passes the official HL7 validator with zero
+errors against PAS 2.2.1 / DTR 2.2.0 and against the CMS-recommended 2.0.1 versions
+(`PAX_DAVINCI_VERSION=2.0`). See [`conformance/`](conformance/README.md).
 
 ## Payer data
 
@@ -274,6 +283,7 @@ pax/
   um.py            signed UM webhooks with ordered retry
   server/smart.py  SMART/OAuth: token validation, scope->role mapping, built-in Backend Services
   server/capability.py  FHIR CapabilityStatement
+conformance/       HL7 validator harness: generate.py, validate.sh, summarize.py, results
 examples/
   policies/        ACME ADX-204 MRI Brain (illustrative sample), ACME IMG-110 CT Head
   pilot/           sample historical cases for the shadow pilot

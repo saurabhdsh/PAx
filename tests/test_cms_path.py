@@ -347,7 +347,7 @@ class CmsServerTests(unittest.TestCase):
         r = self.client.post("/fhir/Questionnaire/$questionnaire-package", content=json.dumps(params),
                              headers=self.h("ehr"))
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json()["parameter"][0]["name"], "PackageBundle")
+        self.assertEqual(r.json()["parameter"][0]["name"], "packagebundle")
 
 
 if __name__ == "__main__":

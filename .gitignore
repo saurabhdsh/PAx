@@ -14,3 +14,5 @@ pilot-results/
 *.db-wal
 keys.json
 *.pem
+.conformance/
+conformance/out/

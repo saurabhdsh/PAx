@@ -5,7 +5,7 @@ PAx generates the Questionnaire from the same approved policy pack it decides
 against, so the form and the decision can never drift apart.
 
 * `questionnaire_from_pack(pack)`   one group per criterion: "met?" (boolean) + "evidence" (text)
-* `prefill(decision, questionnaire)` answers PAx already found evidence for, marked origin=auto;
+* `prefill(decision, questionnaire)` answers PAx already found evidence for, marked origin=auto-server;
                                      criteria with no evidence are left for the provider
 * `attestations_from_response(qr)`  the provider's own answers (origin != auto) -> Attestation
 
@@ -24,6 +24,24 @@ from .policy import PolicyPack
 
 ORIGIN_URL = "http://hl7.org/fhir/us/davinci-dtr/StructureDefinition/information-origin"
 CANONICAL_BASE = "urn:pax:questionnaire"
+DTR = "http://hl7.org/fhir/us/davinci-dtr/StructureDefinition"
+PROFILE_Q = f"{DTR}/dtr-std-questionnaire"
+PROFILE_QR = f"{DTR}/dtr-questionnaireresponse"
+QR_COVERAGE = f"{DTR}/qr-coverage"
+INTENDED_USE = f"{DTR}/intendedUse"
+VERSION_ALGORITHM = "http://hl7.org/fhir/StructureDefinition/artifact-versionAlgorithm"
+QR_CONTEXT = f"{DTR}/qr-context"
+
+
+def davinci_version() -> str:
+    """Da Vinci IG generation PAx emits: "2.2" (CRD/DTR/PAS 2.2.x, default) or "2.0" (the 2.0.1
+    versions CMS-0057-F recommends). Set PAX_DAVINCI_VERSION to match your trading partners."""
+    import os
+    return "2.0" if os.environ.get("PAX_DAVINCI_VERSION", "2.2").startswith("2.0") else "2.2"
+
+
+def _auto_code() -> str:
+    return "auto" if davinci_version() == "2.0" else "auto-server"  # PAx prefills on the server
 
 
 def _safe_id(s: str) -> str:
@@ -55,10 +73,21 @@ def _q_items(node: dict[str, Any]) -> dict[str, Any]:
             "item": [_q_items(k) for k in kids]}
 
 
+def _narrative_q(pack: PolicyPack) -> dict[str, str]:
+    from html import escape
+    return {"status": "generated", "div": '<div xmlns="http://www.w3.org/1999/xhtml"><p>'
+            + escape(f"Prior authorization documentation for {pack.title} ({pack.policy_id} v{pack.version}, "
+                     f"payer {pack.payer_id}). One question per policy criterion.") + "</p></div>"}
+
+
 def questionnaire_from_pack(pack: PolicyPack) -> dict[str, Any]:
     return {
         "resourceType": "Questionnaire",
         "id": _safe_id(f"pax-{pack.policy_id}-{pack.version}"),
+        "meta": {"profile": [PROFILE_Q]},
+        "text": _narrative_q(pack),
+        "extension": [{"url": VERSION_ALGORITHM,
+                       "valueCoding": {"system": "http://hl7.org/fhir/version-algorithm", "code": "natural"}}],
         "url": questionnaire_url(pack),
         "version": pack.version,
         "name": _safe_id(f"PAx_{pack.policy_id}").replace("-", "_").replace(".", "_"),
@@ -96,28 +125,43 @@ def _r_items(q_item: dict[str, Any], results: dict[str, CriterionResult]) -> dic
         met_item: dict[str, Any] = {"linkId": f"{link}.met", "text": kids[0]["text"]}
         ev_item: dict[str, Any] = {"linkId": f"{link}.evidence", "text": kids[1]["text"]}
         if r is not None and r.status != Status.UNKNOWN:
-            met_item["answer"] = [{"valueBoolean": r.status == Status.MET, "extension": _origin("auto")}]
+            met_item["answer"] = [{"valueBoolean": r.status == Status.MET, "extension": _origin(_auto_code())}]
             lines = [r.reason] + [f"{e.resource_type}/{e.resource_id}: {e.summary}"
                                   + (f" ({e.date})" if e.date else "")
                                   + (f' — "{e.excerpt}"' if e.excerpt else "") for e in r.evidence]
-            ev_item["answer"] = [{"valueString": "\n".join(lines), "extension": _origin("auto")}]
+            ev_item["answer"] = [{"valueString": "\n".join(lines), "extension": _origin(_auto_code())}]
         return {"linkId": link, "text": q_item.get("text"), "item": [met_item, ev_item]}
     return {"linkId": link, "text": q_item.get("text"), "item": [_r_items(k, results) for k in kids]}
 
 
-def prefill(decision: Decision, questionnaire: dict[str, Any]) -> dict[str, Any]:
-    """QuestionnaireResponse with what PAx already found. UNKNOWN criteria are left blank for the provider."""
+def prefill(decision: Decision, questionnaire: dict[str, Any],
+            coverage: dict[str, Any] | None = None, order: dict[str, Any] | None = None) -> dict[str, Any]:
+    """QuestionnaireResponse with what PAx already found. UNKNOWN criteria are left blank for the provider.
+
+    `coverage` is the Reference to the member's Coverage (DTR requires it); the
+    decision id is carried in `identifier` so a returned response can be matched.
+    """
     results = _index(decision.criteria, {})
-    open_ids = [cid for cid, r in results.items() if not r.children and r.status == Status.UNKNOWN]
+    coverage = coverage or {"display": f"Coverage for member {decision.request.patient_id}"}
+    if davinci_version() == "2.0":  # DTR 2.0.1: qr-context references (coverage + order)
+        context = [{"url": QR_CONTEXT, "valueReference": coverage},
+                   {"url": QR_CONTEXT, "valueReference": order or {
+                       "display": f"Order for {decision.request.service_code}"}}]
+    else:                           # DTR 2.2: qr-coverage
+        context = [{"url": QR_COVERAGE, "valueReference": coverage}]
     return {
         "resourceType": "QuestionnaireResponse",
         "id": _safe_id(f"pax-prefill-{decision.decision_id}"),
+        "meta": {"profile": [PROFILE_QR]},
         "questionnaire": f"{questionnaire['url']}|{questionnaire['version']}",
         "status": "in-progress",
         "subject": {"reference": f"Patient/{decision.request.patient_id}"},
         "authored": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "extension": [{"url": "urn:pax:decision", "valueString": decision.decision_id},
-                      {"url": "urn:pax:open-criteria", "valueString": ",".join(open_ids)}],
+        "identifier": {"system": "urn:pax:decision", "value": decision.decision_id},
+        "extension": context + [
+            {"url": INTENDED_USE, "valueCodeableConcept": {"coding": [{
+                "system": "http://hl7.org/fhir/us/davinci-crd/CodeSystem/coverage-information-codes",
+                "code": "withpa"}]}}],
         "item": [_r_items(i, results) for i in questionnaire.get("item", [])],
     }
 
@@ -125,7 +169,7 @@ def prefill(decision: Decision, questionnaire: dict[str, Any]) -> dict[str, Any]
 def _is_auto(answer: dict[str, Any]) -> bool:
     for ext in answer.get("extension", []):
         if ext.get("url") == ORIGIN_URL:
-            return any(e.get("valueCode") == "auto" for e in ext.get("extension", []))
+            return any(str(e.get("valueCode", "")).startswith("auto") for e in ext.get("extension", []))
     return False
 
 
