@@ -15,6 +15,7 @@ mcp = ["mcp>=1.2"]
 
 [project.scripts]
 pax = "pax.cli:main"
+paxi = "pax.cli:main"  # same command; `pax` clashes with macOS /bin/pax when the venv isn't active
 pax-mcp = "pax.mcp_server:main"
 
 [tool.setuptools.packages.find]

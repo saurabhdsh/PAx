@@ -25,7 +25,12 @@ python3 -m unittest discover -s tests        # 14 tests
 ```
 
 The core runtime has **no dependencies** (Python ≥ 3.10, standard library only).
-`pip install -e .` adds the `pax` and `pax-mcp` commands.
+`pip install -e .` adds the `pax`, `paxi` and `pax-mcp` commands.
+
+> **macOS note:** macOS ships its own `/bin/pax` (an archiver). If the virtualenv
+> isn't active, typing `pax` runs that instead and just sits on a blank screen
+> (press Ctrl-C). Use `paxi`, activate the venv (`source .venv/bin/activate`),
+> or run `python3 -m pax`.
 
 ## Ways to call the engine
 
