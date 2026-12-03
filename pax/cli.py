@@ -3,6 +3,7 @@
   pax check --patient 12345 --procedure 70553 --payer ACME
   pax requires --procedure 70553 --payer ACME
   pax policies
+  pax pilot --cases historical.csv --out pilot-results
 """
 from __future__ import annotations
 
@@ -55,15 +56,22 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("policies", help="list loaded policy packs")
 
+    pl = sub.add_parser("pilot", help="shadow pilot: replay historical cases and measure agreement with reviewers")
+    pl.add_argument("--cases", required=True, help="CSV / JSONL of historical cases "
+                    "(case_id, patient_id, service_code, payer_id, service_date, outcome)")
+    pl.add_argument("--out", help="folder for report.txt, summary.json and cases.csv")
+    pl.add_argument("--review-minutes", type=float, help="average manual review minutes per case, to estimate time saved")
+    pl.add_argument("--format", choices=["text", "json"], default="text")
+
     a = p.parse_args(argv)
 
-    if a.cmd in ("check",) and a.fhir_url:
+    if a.cmd in ("check", "pilot") and a.fhir_url:
         from .policy import PolicyRegistry
         from .sources import FhirServerSource
         engine = Engine(PolicyRegistry.from_path(a.policies),
                         [FhirServerSource(a.fhir_url, os.environ.get("PAX_FHIR_TOKEN"))])
     else:
-        engine = Engine.from_paths(a.policies, a.data if a.cmd == "check" else None)
+        engine = Engine.from_paths(a.policies, a.data if a.cmd in ("check", "pilot") else None)
 
     if a.cmd == "requires":
         req = engine.requires_pa(a.payer, a.procedure)
@@ -79,6 +87,22 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             seen.add(key)
             print(f"{pack.payer_id:<8} {pack.policy_id} v{pack.version:<6} {', '.join(pack.service_codes):<20} {pack.title}")
+        return 0
+
+    if a.cmd == "pilot":
+        import json as _json
+        from .pilot import CaseFileError, load_cases, render_report, run_pilot, write_outputs
+        try:
+            cases = load_cases(a.cases)
+        except CaseFileError as e:
+            print(f"pax pilot: {e}", file=sys.stderr)
+            return 2
+        results, summary = run_pilot(engine, cases, a.review_minutes)
+        report = render_report(summary, results)
+        print(_json.dumps(summary, indent=2) if a.format == "json" else report)
+        if a.out:
+            out = write_outputs(a.out, results, summary, report)
+            print(f"\nWrote {out}/report.txt, summary.json, cases.csv", file=sys.stderr)
         return 0
 
     decision = engine.check(PARequest(a.patient, a.procedure, a.payer, Perspective(a.perspective),

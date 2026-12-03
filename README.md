@@ -21,8 +21,34 @@ python3 -m pax          # interactive mode: pick patient, procedure and view fro
 python3 -m pax check --patient 12345 --procedure 70553 --payer ACME --date 2026-12-03
 python3 -m pax check --patient 12345 --procedure 70553 --payer ACME --date 2026-12-03 --perspective payer --format json
 python3 -m pax requires --procedure 70553 --payer ACME
-python3 -m unittest discover -s tests        # 14 tests
+python3 -m pax pilot --cases examples/pilot/historical-cases.csv --review-minutes 20
+python3 -m unittest discover -s tests        # 22 tests
 ```
+
+## Shadow pilot: prove it on historical cases first
+
+Before PAx touches a live case, replay 6–12 months of a payer's past PA decisions
+through it and measure agreement with what reviewers actually decided. Nothing is
+written to any system.
+
+```bash
+pax pilot --cases historical.csv --data /path/to/fhir --review-minutes 20 --out pilot-results
+```
+
+Input: one row per case, `case_id, patient_id, service_code, payer_id, service_date, outcome`
+(CSV or JSONL; common aliases such as `member_id`, `procedure_code`, `final_decision` work;
+extra columns are carried through). Outcomes like approved / certified, denied / not certified,
+pended / RFI, withdrawn are recognised.
+
+| Metric | Question it answers |
+|---|---|
+| **Approval precision** | When PAx found every criterion met, how often did a human approve? (safety) |
+| **PAx met / human denied** | The cases a clinician must review before anything is automated |
+| **Automation recall** | What share of human approvals PAx could have cleared |
+| **Missing evidence / unmet criteria** | Where PAx lacked data the reviewer had, or where policy and practice diverge |
+
+Outputs `report.txt`, `summary.json` and `cases.csv` (per-case label, PAx action, missing
+items, fingerprint). Also available from the interactive menu.
 
 The core runtime has **no dependencies** (Python ≥ 3.10, standard library only).
 `pip install -e .` adds the `pax`, `paxi` and `pax-mcp` commands.
@@ -89,9 +115,12 @@ pax/
   compile.py       offline LLM-assisted policy pack drafting (human approval required)
   cli.py           `pax` command
   mcp_server.py    agent tools over MCP
+  pilot.py         shadow pilot: replay historical cases, measure agreement
+  interactive.py   guided menu mode (`pax` / `paxi` with no arguments)
   adapters/cds_hooks.py   CDS Hooks / Da Vinci CRD cards + coverage-information
 examples/
   policies/        ACME ADX-204 MRI Brain (illustrative sample), ACME IMG-110 CT Head
+  pilot/           sample historical cases for the shadow pilot
   fhir/            patients 12345 (missing neuro exam), 67890 (complete), 24680 (contradicting evidence)
 tests/
 ```

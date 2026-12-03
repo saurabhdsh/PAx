@@ -1,0 +1,12 @@
+case_id,member_id,procedure_code,payer,date_of_service,final_decision,reviewer_level,turnaround_hours
+C-1001,12345,70553,ACME,2026-12-03,Pended,nurse,26
+C-1002,67890,70553,ACME,2026-12-03,Approved,nurse,31
+C-1003,24680,70553,ACME,2026-12-03,Denied,medical director,70
+C-1004,67890,70551,ACME,2026-12-03,Approved,nurse,18
+C-1005,67890,70552,acme,2026-12-03,Denied,medical director,66
+C-1006,11111,70553,ACME,2026-12-03,Approved,nurse,44
+C-1007,12345,70553,ACME,2026-12-03,Denied,medical director,71
+C-1008,24680,70551,ACME,2026-12-03,Approved,medical director,52
+C-1009,12345,70450,ACME,2026-12-03,Approved,nurse,4
+C-1010,67890,70553,ACME,2026-12-03,Withdrawn,,2
+C-1011,12345,70553,ACME,2026-12-03,Escalated?,nurse,12

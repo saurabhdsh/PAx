@@ -288,6 +288,43 @@ class Session:
         print(f"\n  {S.bold('Criteria:')}")
         _criteria_tree(p.criteria, 2)
 
+    def pilot(self) -> None:
+        from .pilot import CaseFileError, load_cases, render_report, run_pilot, write_outputs
+        print(S.dim("\n  Replays historical PA cases through PAx (payer view) and compares with what reviewers decided."
+                    "\n  Shadow mode: nothing is written to any system. Columns: case_id, patient_id, service_code,"
+                    "\n  payer_id, service_date, outcome (approved / denied / pended / withdrawn)."))
+        sample = Path(self.policies_path).parent / "pilot" / "historical-cases.csv"
+        path = _ask("Historical cases file (CSV or JSONL)",
+                    self.last.get("cases") or (str(sample) if sample.exists() else None))
+        try:
+            cases = load_cases(path)
+        except (CaseFileError, ValueError) as e:
+            print(S.red(f"  {e}"))
+            return
+        self.last["cases"] = path
+        mins = _ask("Average minutes a reviewer spends per case (Enter to skip)", self.last.get("minutes", ""))
+        try:
+            minutes = float(mins) if mins else None
+        except ValueError:
+            minutes = None
+        if minutes:
+            self.last["minutes"] = mins
+        print(S.dim(f"  Evaluating {len(cases)} case(s)…"))
+        results, summary = run_pilot(self.engine, cases, minutes)
+        report = render_report(summary, results)
+        if S.on:
+            for word, color in (("PAX_MET_HUMAN_DENIED", S.red), ("HUMAN_APPROVED_PAX_CRITERIA_NOT_MET", S.yellow),
+                                ("HUMAN_APPROVED_PAX_MISSING_EVIDENCE", S.yellow), ("AGREE_APPROVE", S.green),
+                                ("AGREE_NOT_CLEARED", S.green)):
+                report = report.replace(word, color(word))
+        print("\n" + report)
+        if _confirm("\nSave report.txt, summary.json and cases.csv?", True):
+            out = _ask("Folder", "pilot-results")
+            try:
+                print(S.green(f"  Saved to {write_outputs(out, results, summary, render_report(summary, results)).resolve()}"))
+            except OSError as e:
+                print(S.red(f"  Could not save: {e}"))
+
     def settings(self) -> None:
         print(f"\n  Policies: {S.bold(self.policies_path)}   Data: {S.bold(self.data_path or '(none)')}")
         pol = _ask("Policy pack file or folder", self.policies_path)
@@ -308,6 +345,7 @@ class Session:
             ("check", "Check a patient's prior authorization"),
             ("requires", "Is prior authorization required for a procedure?"),
             ("policies", "Browse policy packs"),
+            ("pilot", "Run a shadow pilot on historical cases"),
             ("settings", "Change policy / data folders"),
             ("quit", "Quit"),
         ]
